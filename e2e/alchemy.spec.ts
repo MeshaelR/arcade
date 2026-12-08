@@ -1,0 +1,178 @@
+import { expect, test } from './fixtures';
+import type { Page } from '@playwright/test';
+import { ELEMENTS, N } from '../games/alchemy/data.ts';
+import { combine, initialState, nextMove } from '../games/alchemy/engine.ts';
+import type { AlchemyState } from '../games/alchemy/engine.ts';
+import { createProfile, profileId, saveOnServer, uniqueName } from './helpers';
+
+const id = (i: number) => ELEMENTS[i]!.id;
+const el = (page: Page, i: number) => page.getByTestId(`el-${id(i)}`);
+const count = (page: Page) => page.getByTestId('progress');
+
+/** The solution, derived from the game logic: the scripted player's sequence of pairs that each make something new. */
+function solution(): { a: number; b: number }[] {
+  const moves: { a: number; b: number }[] = [];
+  let s: AlchemyState = initialState();
+  for (let r = nextMove(s); r; r = nextMove(s)) {
+    moves.push({ a: r.a, b: r.b });
+    s = combine(s, r.a, r.b).state;
+  }
+  return moves;
+}
+
+async function play(page: Page, a: number, b: number, n: number) {
+  await el(page, a).click();
+  await el(page, b).click();
+  // polled every 30 ms: the default expect back-off would add ~0.3 s to each of the 232 taps
+  await page.waitForFunction(
+    (want) => document.querySelector('[data-testid="progress"]')?.textContent?.trim().startsWith(want),
+    `${n}/${N}`,
+    { polling: 30, timeout: 8000 },
+  );
+}
+
+test('plays the sandbox to 120/120 through the UI and sees the completion sheet', async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.emulateMedia({ reducedMotion: 'reduce' }); // no smooth scrolling: taps land on settled cells
+  await createProfile(page, uniqueName('Alc'));
+  await page.goto('/play/alchemy');
+  await expect(page.getByTestId('alchemy')).toBeVisible();
+  await expect(count(page)).toHaveText(/^4\/120/);
+  for (const i of [0, 1, 2, 3]) await expect(el(page, i)).toBeVisible();
+
+  const moves = solution();
+  expect(moves).toHaveLength(N - 4);
+
+  // a first discovery shows the card with its why line, and the slots empty again
+  const [first, ...rest] = moves;
+  await el(page, first!.a).click();
+  await expect(page.getByTestId('slot-a')).toContainText(ELEMENTS[first!.a]!.name);
+  await el(page, first!.b).click();
+  await expect(page.getByTestId('discovery-card')).toBeVisible();
+  await expect(page.getByTestId('discovery-name')).toHaveText(/\S/);
+  await expect(page.getByTestId('discovery-why')).toHaveText(/\S/);
+  await expect(count(page)).toHaveText(/^5\/120/);
+  await expect(page.getByTestId('slot-a')).not.toContainText(ELEMENTS[first!.a]!.name);
+
+  // a pair that makes nothing: feedback says so, and trying it again says it was tried (no modal)
+  const air = 3;
+  const water = 1;
+  await el(page, air).click();
+  await el(page, water).click();
+  await expect(page.getByTestId('feedback')).toContainText('nothing happens');
+  await expect(page.getByTestId('tray')).toHaveAttribute('data-busy', 'false');
+  await el(page, water).click();
+  await el(page, air).click();
+  await expect(page.getByTestId('feedback')).toContainText('already tried');
+  await expect(page.getByTestId('tray')).toHaveAttribute('data-busy', 'false');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // tapping a slot clears it
+  await el(page, air).click();
+  await expect(page.getByTestId('slot-a')).toContainText('Air');
+  await page.getByTestId('slot-a').click();
+  await expect(page.getByTestId('slot-a')).not.toContainText('Air');
+
+  // a hint names a discovered element and is counted
+  await page.getByTestId('hint-btn').click();
+  await expect(page.getByTestId('hint-count')).toHaveText('1');
+  await expect(page.getByTestId('feedback')).toContainText('can still make something new');
+
+  // search (16 px font) and sort
+  const search = page.getByTestId('search');
+  expect(await search.evaluate((e) => parseFloat(getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(16);
+  await search.fill('zzz');
+  await expect(page.getByText('No element matches')).toBeVisible();
+  await search.fill('wat');
+  await expect(el(page, water)).toBeVisible();
+  await expect(el(page, air)).toHaveCount(0);
+  await page.getByTestId('search-clear').click();
+  await page.getByTestId('sort-toggle').click();
+  await expect(page.getByTestId('sort-toggle')).toContainText('A–Z');
+  const names = await page.locator('[data-testid^="el-"] .nm').allTextContents();
+  expect(names).toEqual([...names].sort((x, y) => x.localeCompare(y)));
+  await page.getByTestId('sort-toggle').click();
+
+  // the rest of the game
+  let n = 5;
+  for (const m of rest) await play(page, m.a, m.b, ++n);
+  expect(n).toBe(N);
+
+  const sheet = page.getByTestId('alchemy-complete').or(page.getByTestId('done-sheet')).first();
+  await expect(sheet).toBeVisible({ timeout: 10_000 });
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(count(page)).toContainText('120/120');
+  await expect(page.getByTestId('hint-btn')).toBeDisabled();
+
+  // the game stays browsable after
+  await page.getByTestId('search').fill('mer');
+  await expect(page.getByTestId('el-mermaid')).toBeVisible();
+});
+
+test('a reload in the middle of a game restores the save', async ({ page }) => {
+  const name = uniqueName('Alr');
+  await createProfile(page, name);
+  const pid = await profileId(page);
+  await page.goto('/play/alchemy');
+  const moves = solution().slice(0, 12);
+  let n = 4;
+  for (const m of moves) await play(page, m.a, m.b, ++n);
+  await page.getByTestId('hint-btn').click();
+  await expect(page.getByTestId('hint-count')).toHaveText('1');
+
+  // the debounced push reaches the server, with the count as its summary
+  await expect.poll(async () => (await saveOnServer(page, pid, 'alchemy:sandbox'))?.state ? 1 : 0).toBe(1);
+  await expect
+    .poll(async () => ((await saveOnServer(page, pid, 'alchemy:sandbox'))?.state as AlchemyState | undefined)?.found.length)
+    .toBe(16);
+
+  await page.reload();
+  await expect(count(page)).toHaveText(/^16\/120/);
+  await expect(page.getByTestId('hint-count')).toHaveText('1');
+  for (const m of moves) await expect(el(page, m.a)).toBeVisible();
+  // the tried pairs came back too: repeating the first move is recognised
+  await el(page, moves[0]!.a).click();
+  await el(page, moves[0]!.b).click();
+  await expect(page.getByTestId('feedback')).toContainText('already found');
+  await expect(count(page)).toHaveText(/^16\/120/);
+
+  // and a fresh device (new context sharing only the server) gets the same progress
+  const fresh = await page.context().browser()!.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const p2 = await fresh.newPage();
+  await p2.goto('/');
+  await p2.evaluate(([i, nm]) => localStorage.setItem('arcade.profile', JSON.stringify({ id: i, name: nm })), [pid, name]);
+  await p2.goto('/play/alchemy');
+  await expect(count(p2)).toHaveText(/^16\/120/);
+  await fresh.close();
+});
+
+test('layout: tray pinned low and visible, 4 columns, 44 px targets, light and dark, three phone sizes', async ({ page }, info) => {
+  await createProfile(page, uniqueName('Alv'));
+  for (const [w, h] of [
+    [390, 844],
+    [360, 640],
+    [430, 932],
+  ] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto('/play/alchemy');
+      await expect(count(page)).toBeVisible();
+      const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
+      expect(m.sw).toBeLessThanOrEqual(m.iw);
+      const tray = (await page.getByTestId('tray').boundingBox())!;
+      expect(tray.y + tray.height).toBeLessThanOrEqual(h + 0.5);
+      expect(tray.y).toBeGreaterThan(h * 0.55); // input sits in the lower part of the screen
+      for (const t of ['slot-a', 'slot-b', 'hint-btn', 'sort-toggle', 'search']) {
+        const b = (await page.getByTestId(t).boundingBox())!;
+        expect(b.height, t).toBeGreaterThanOrEqual(44);
+      }
+      const xs = new Set<number>();
+      for (const i of [0, 1, 2, 3]) xs.add(Math.round((await el(page, i).boundingBox())!.x));
+      expect(xs.size).toBe(4); // one row of four columns
+      if (process.env.ALCHEMY_SHOTS) await page.screenshot({ path: `${process.env.ALCHEMY_SHOTS}/alchemy-${w}x${h}-${scheme}.png` });
+    }
+  }
+  void info;
+});
