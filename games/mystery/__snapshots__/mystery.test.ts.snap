@@ -1,0 +1,136 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`snapshots pinned to genVersion > seed 1 easy 1`] = `
+{
+  "clues": [
+    "It is certain that Priya had the candle.",
+    "Whoever was in the Ballroom didn't have the violin.",
+    "Whoever carried the trumpet was in the Library.",
+    "Rosa was holding the violin.",
+    "Bruno was not in the Library.",
+  ],
+  "crime": "The fete's cash box was taken from the Cloakroom. A witness saw the teapot in the thief's hands.",
+  "culprit": 1,
+  "epilogue": "It was Bruno all along: the grumpy one had slipped the fete's cash box away from the Cloakroom, the teapot still in hand. The tombola carried on as if nothing had happened.",
+  "genVersion": 2,
+  "solution": [
+    [
+      0,
+      1,
+      2,
+      3,
+    ],
+    [
+      2,
+      1,
+      3,
+      0,
+    ],
+  ],
+  "suspects": [
+    "Rosa",
+    "Bruno",
+    "Priya",
+    "Kira",
+  ],
+  "title": "Elmbrook Village Fete",
+}
+`;
+
+exports[`snapshots pinned to genVersion > seed 48213 normal 1`] = `
+{
+  "clues": [
+    "The person in the Parlour was either Nora or the person seen at 6 pm.",
+    "The person seen at 6 pm was neither Nora nor Otto.",
+    "Quinn was seen after whoever had the compass.",
+    "Whoever carried the compass was seen before Otto.",
+    "The person in the Kitchen was holding the telescope.",
+    "Whoever had the compass was not found in the Cloakroom.",
+    "Whoever was seen at 7 pm was in the Parlour.",
+  ],
+  "crime": "The school's founding charter was taken at 5 pm. Whoever did it was carrying the ledger.",
+  "culprit": 2,
+  "epilogue": "Otto, ever so gruff, finally confessed to taking the school's founding charter from the Cloakroom at 5 pm, the ledger still in hand. The old headmaster pretended he had known all along.",
+  "genVersion": 2,
+  "solution": [
+    [
+      1,
+      2,
+      0,
+      3,
+    ],
+    [
+      2,
+      3,
+      0,
+      1,
+    ],
+    [
+      3,
+      0,
+      1,
+      2,
+    ],
+  ],
+  "suspects": [
+    "Nora",
+    "Dmitri",
+    "Otto",
+    "Quinn",
+  ],
+  "title": "Thornfield School",
+}
+`;
+
+exports[`snapshots pinned to genVersion > seed 99999 hard 1`] = `
+{
+  "clues": [
+    "Whoever carried the trumpet was spotted at noon.",
+    "Tilda was not seen at 2 pm.",
+    "Tilda was seen after the person with the map.",
+    "The person in the Study was holding the candle.",
+    "Whoever had the map was seen before whoever was in the Parlour.",
+    "It is certain that Nora was on the Terrace.",
+    "Xavi was seen later than 1 pm.",
+    "The person in the Boathouse was seen later than noon.",
+    "Neither Elsa nor Nora had the map.",
+    "Either the person in the Parlour or the person on the Terrace was holding the trumpet.",
+    "The person in the Study was seen exactly one hour after whoever was in the Parlour.",
+  ],
+  "crime": "The fete's cash box was stolen at 11 am. Whoever did it was carrying the hammer.",
+  "culprit": 0,
+  "epilogue": "Nobody had suspected Elsa, always so tidy, yet Elsa had taken the fete's cash box from the Library at 11 am, the hammer still in hand. The tombola carried on as if nothing had happened.",
+  "genVersion": 2,
+  "solution": [
+    [
+      0,
+      4,
+      1,
+      2,
+      3,
+    ],
+    [
+      1,
+      0,
+      4,
+      2,
+      3,
+    ],
+    [
+      0,
+      4,
+      1,
+      2,
+      3,
+    ],
+  ],
+  "suspects": [
+    "Elsa",
+    "Tilda",
+    "Nora",
+    "Dmitri",
+    "Xavi",
+  ],
+  "title": "Elmbrook Village Fete",
+}
+`;
