@@ -1,0 +1,75 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`generation > pins three seeds to genVersion 1 1`] = `
+[
+  {
+    "entries": [
+      "1A wash: Dummy A #2842",
+      "5A once: Dummy A #1744",
+      "6A organ: Dummy A #1758",
+      "7A user: Dummy A #2757",
+      "8A rely: Dummy B #2047",
+      "1D worse: Dummy A #2940",
+      "2D angel: Dummy A #71",
+      "3D scary: Dummy B #2189",
+      "4D hen: Dummy B #1186",
+      "6D our: Dummy B #1762",
+    ],
+    "pattern": 5,
+    "rows": [
+      "#wash",
+      "#once",
+      "organ",
+      "user#",
+      "rely#",
+    ],
+    "seed": 1,
+  },
+  {
+    "entries": [
+      "1A iris: Dummy A #1282",
+      "5A lost: Dummy B #1482",
+      "6A laser: Dummy A #1386",
+      "8A sure: Dummy B #2509",
+      "9A tend: Dummy A #2578",
+      "1D ill: Dummy A #1272",
+      "2D roast: Dummy A #2089",
+      "3D issue: Dummy A #1286",
+      "4D stern: Dummy B #2466",
+      "7D red: Dummy B #2036",
+    ],
+    "pattern": 6,
+    "rows": [
+      "iris#",
+      "lost#",
+      "laser",
+      "#sure",
+      "#tend",
+    ],
+    "seed": 48213,
+  },
+  {
+    "entries": [
+      "1A gasp: Dummy A #1014",
+      "5A itch: Dummy A #1287",
+      "6A gloom: Dummy B #1047",
+      "8A auto: Dummy B #121",
+      "9A stop: Dummy B #2478",
+      "1D gig: Dummy A #1033",
+      "2D atlas: Dummy A #113",
+      "3D scout: Dummy A #2198",
+      "4D photo: Dummy B #1844",
+      "7D mop: Dummy B #1625",
+    ],
+    "pattern": 6,
+    "rows": [
+      "gasp#",
+      "itch#",
+      "gloom",
+      "#auto",
+      "#stop",
+    ],
+    "seed": 4267641750,
+  },
+]
+`;
