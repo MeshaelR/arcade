@@ -300,12 +300,8 @@
       return;
     }
     if (isWon(next)) {
-      // keep a stray click from the same gesture off the completion sheet that opens
-      busy = true;
-      setTimeout(() => {
-        busy = false;
-        if (!destroyed) commit(next, 'ok');
-      }, 300);
+      // (the shell's sheet ignores a stray click from this gesture for its first 400 ms)
+      commit(next, 'ok');
       return;
     }
     commit(next, pick.dest.k === 'f' ? 'ok' : 'tap');
@@ -355,6 +351,8 @@
 <svelte:window onkeydown={key} />
 
 <div class="kl">
+  <!-- keyboard play is handled by the window keydown above; the board itself is a pointer surface -->
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
   <div
     class="board play-surface"
     class:celebrate

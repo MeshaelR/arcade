@@ -181,6 +181,14 @@
     const saved = await session.saves.get(plan.key);
     if (!saved || phase !== 'ready' || !logic) return;
     const mine = { updatedAt: lastMoveAt || EPOCH, done, genVersion: logic.genVersion, elapsedMs: timer.elapsed() };
+    // A game that can merge (a sandbox whose saves only grow) never ignores the other device: fold its state into
+    // ours, so the next move writes the union instead of overwriting what the other device did.
+    if (moved && logic.merge && !done && !saved.done && usable(saved)) {
+      const merged = logic.merge(puzzle, gstate, saved.state);
+      if (JSON.stringify(merged) !== JSON.stringify(gstate)) gstate = merged;
+      if (Date.parse(saved.updatedAt) > Date.parse(lastMoveAt)) lastMoveAt = saved.updatedAt;
+      return;
+    }
     // after a move of our own only a FINISHED copy from elsewhere overrides us (a finished daily is final)
     if (moved && !(saved.done && !done)) return;
     if (!incomingWins(mine, saved) || !usable(saved)) return;
@@ -213,6 +221,19 @@
     void persist();
   }
 
+  /** The completion sheet opens after the game's own closing animation (meta.completeDelayMs), never under reduced motion. */
+  let doneTimer: ReturnType<typeof setTimeout> | undefined;
+  function openDoneSheet(): void {
+    const delay = meta.completeDelayMs ?? 0;
+    const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    clearTimeout(doneTimer);
+    if (delay <= 0 || reduced) {
+      doneOpen = true;
+      return;
+    }
+    doneTimer = setTimeout(() => (doneOpen = true), delay);
+  }
+
   let finishing = false;
   async function finish(): Promise<void> {
     if (finishing || done || !logic || !session) return;
@@ -240,7 +261,7 @@
       completedAt: new Date().toISOString(),
     };
     haptic(sc.solved ? 'win' : 'err');
-    doneOpen = true;
+    openDoneSheet();
     // Outbox first, then the save: a crash in between only costs a duplicate the server ignores.
     await session.outbox.add(result);
     await persist();
@@ -301,6 +322,7 @@
     window.addEventListener('pagehide', pagehide);
     return () => {
       clearInterval(tick);
+      clearTimeout(doneTimer);
       document.removeEventListener('visibilitychange', vis);
       window.removeEventListener('pagehide', pagehide);
       if (moved && !done && phase === 'ready') {

@@ -14,9 +14,13 @@
   }: { open: boolean; title?: string; onclose?: () => void; dismissible?: boolean; testid?: string; children: Snippet } = $props();
 
   let el = $state<HTMLDivElement>();
+  /** A tap that wins a game commits on pointerup; the click that follows it lands on the backdrop that just appeared. */
+  let openedAt = 0;
+  const GRACE_MS = 400;
 
   $effect(() => {
     if (!open) return;
+    openedAt = Date.now();
     // untrack: `++` reads then writes modalCount, which would make this effect depend on itself.
     untrack(() => {
       ui.modalCount++;
@@ -38,7 +42,7 @@
 </script>
 
 {#if open}
-  <button class="backdrop" type="button" tabindex="-1" aria-label="Close" onclick={() => dismissible && onclose?.()}></button>
+  <button class="backdrop" type="button" tabindex="-1" aria-label="Close" onclick={() => dismissible && Date.now() - openedAt > GRACE_MS && onclose?.()}></button>
   <div class="sheet" role="dialog" aria-modal="true" aria-label={title || 'Dialog'} tabindex="-1" bind:this={el} onkeydown={keydown} data-testid={testid}>
     <div class="grab" aria-hidden="true"></div>
     {#if title}<h2>{title}</h2>{/if}

@@ -62,7 +62,8 @@ export class SaveStore {
 
   private schedulePush(): void {
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.pushNow(), PUSH_DEBOUNCE_MS);
+    // pull first: a game that can merge must see the other device's save before ours is pushed over it
+    this.timer = setTimeout(() => void this.sync(), PUSH_DEBOUNCE_MS);
   }
 
   private enqueue<T>(fn: () => Promise<T>): Promise<T> {

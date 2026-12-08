@@ -39,6 +39,12 @@ export interface GameMeta {
   dailyVariant: string;
   blurb: string;
   /**
+   * Optional. Milliseconds the shell waits after the final move before it opens the completion sheet, so a
+   * closing animation (the last row flipping over) is seen first. The game is read-only and the result is
+   * recorded at once; only the sheet is late. Skipped under prefers-reduced-motion. Keep it under about 2500.
+   */
+  completeDelayMs?: number;
+  /**
    * Fixture games (the shell's own test game) set this: Home and the board skip them, while the
    * server still accepts their saves and results. Real games never set it.
    */

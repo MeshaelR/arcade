@@ -220,3 +220,52 @@ test('chained discoveries keep their card, input is never dropped after a failur
   await search.press('Escape');
   await expect(page.getByTestId('slot-a')).not.toContainText('Fire');
 });
+
+test('two devices open at once never lose each other\'s discoveries', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const name = uniqueName('Alt');
+  await createProfile(page, name);
+  const pid = await profileId(page);
+  await page.goto('/play/alchemy');
+  await expect(count(page)).toHaveText(/^4\/120/);
+
+  // two pairs that each make something new, after the first discovery, with different results
+  const [first] = solution();
+  const s = combine(initialState(), first!.a, first!.b).state;
+  const fresh: { a: number; b: number; result: number }[] = [];
+  for (const a of s.found) {
+    for (const b of s.found) {
+      if (b < a) continue;
+      const o = combine(s, a, b).outcome;
+      if (o.kind !== 'new') continue;
+      const result = o.recipe.result;
+      if (!fresh.some((f) => f.result === result)) fresh.push({ a, b, result });
+    }
+  }
+  expect(fresh.length).toBeGreaterThanOrEqual(2);
+
+  await play(page, first!.a, first!.b, 5);
+  await expect.poll(async () => ((await saveOnServer(page, pid, 'alchemy:sandbox'))?.state as AlchemyState | undefined)?.found.length).toBe(5);
+
+  // device B opens now, with 5 found, while A stays open
+  const b = await page.context().browser()!.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const pb = await b.newPage();
+  await pb.emulateMedia({ reducedMotion: 'reduce' });
+  await pb.goto('/');
+  await pb.evaluate(([i, nm]) => localStorage.setItem('arcade.profile', JSON.stringify({ id: i, name: nm })), [pid, name]);
+  await pb.goto('/play/alchemy');
+  await expect(count(pb)).toHaveText(/^5\/120/);
+  await play(pb, fresh[0]!.a, fresh[0]!.b, 6);
+  await expect.poll(async () => ((await saveOnServer(page, pid, 'alchemy:sandbox'))?.state as AlchemyState | undefined)?.found.length).toBe(6);
+
+  // A still shows 5 and makes its own discovery: the server must end with both, not only A's
+  await el(page, fresh[1]!.a).click();
+  await el(page, fresh[1]!.b).click();
+  await expect(page.getByTestId('discovery-card')).toBeVisible();
+  await expect
+    .poll(async () => ((await saveOnServer(page, pid, 'alchemy:sandbox'))?.state as AlchemyState | undefined)?.found.length, { timeout: 15_000 })
+    .toBe(7);
+  await expect(count(page)).toHaveText(/^7\/120/);
+  await b.close();
+});
