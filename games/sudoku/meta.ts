@@ -10,6 +10,7 @@ export const meta: GameMeta = {
     { id: 'easy', label: 'Easy' },
     { id: 'medium', label: 'Medium' },
     { id: 'hard', label: 'Hard' },
+    { id: 'expert', label: 'Expert' },
   ],
   dailyVariant: 'medium',
   blurb: 'Fill the grid so every row, column and box holds 1 to 9.',
