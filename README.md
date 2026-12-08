@@ -21,7 +21,7 @@ The shell specs drive `demo`, a hidden fixture game nobody owns (`/play/demo`), 
 ## Deploy
 CI (`.github/workflows/build.yml`) pushes `ghcr.io/meshaelr/arcade:<YYYYMMDD>-<shortsha>` and `:<fullsha>`.
 Run it as `docker run -p 8080:8080 -v arcade-data:/data <image>` behind a TLS proxy (the service worker needs HTTPS);
-the public hostname is the proxy's business. Health: `GET /healthz`. Runs as uid 1000, idle RSS about 17 MB.
+the public hostname is the proxy's business. Health: `GET /healthz`. Runs as uid 1000, idle RSS about 40 MB (VmRSS of the bun process, measured 2026-12-08).
 First rollout: (1) a mounted volume is root-owned, so the pod needs `securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}`
 (only `/data` is written; a read-only root filesystem works); (2) GitHub creates the ghcr package private: after the first CI push
 set it to public (Package settings, Change visibility) or give the cluster an imagePullSecret.
