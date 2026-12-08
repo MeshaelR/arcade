@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { rng } from '../core/prng';
 import { dealFrom } from './deal';
 import { SCAN_BUDGET, dealList } from './deals';
-import { findHint } from './hint';
+import { HintPlanner, findHint, signature } from './hint';
 import logic from './index';
 import { K, UNDO_CAP, canPlace, cardOf, initialKState, isWon, mv, options, play, rankOf, suitOf, undoLast, wellFormed } from './rules';
 import type { KPuzzle, KState } from './rules';
@@ -270,5 +270,42 @@ describe('solver', () => {
     expect(h && play(logic.initialState(p), h.move, 1)).toBeTruthy();
     expect(rankOf(cardOf(1, 5))).toBe(5);
     expect(suitOf(cardOf(1, 5))).toBe(1);
+  });
+
+  it.each(VARIANTS)('%s: following the planner\'s hints from 50 listed deals wins and never repeats a position', (v) => {
+    const list = dealList(v);
+    for (let n = 0; n < 50; n++) {
+      const p = dealFrom(list[(n * 61) % list.length]!, drawOf(v));
+      let s = initialKState(p);
+      const planner = new HintPlanner();
+      const seen = new Set<string>([signature(s)]);
+      for (let step = 0; step < 400 && !isWon(s); step++) {
+        const h = planner.hint(s, p.draw);
+        expect(h, `${v} deal ${list[(n * 61) % list.length]} step ${step}`).not.toBeNull();
+        s = play(s, h!.move, p.draw)!;
+        expect(s).not.toBeNull();
+        expect(seen.has(signature(s)), 'position repeated').toBe(false);
+        seen.add(signature(s));
+      }
+      expect(isWon(s)).toBe(true);
+    }
+  });
+
+  it.each(VARIANTS)('%s: the rule-of-thumb fallback (no solver) never repeats a position either', (v) => {
+    const list = dealList(v);
+    for (let n = 0; n < 50; n++) {
+      const p = dealFrom(list[(n * 97 + 3) % list.length]!, drawOf(v));
+      let s = initialKState(p);
+      const seen = new Set<string>([signature(s)]);
+      for (let step = 0; step < 600; step++) {
+        const h = findHint(s, p.draw, 0);
+        if (!h) break; // nothing useful left: the UI says so
+        const next = play(s, h.move, p.draw);
+        expect(next).not.toBeNull();
+        s = next!;
+        expect(seen.has(signature(s)), `deal ${n} step ${step}: position repeated`).toBe(false);
+        seen.add(signature(s));
+      }
+    }
   });
 });

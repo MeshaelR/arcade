@@ -35,6 +35,16 @@ describe('layout', () => {
     expect(c6[1]!.y - c6[0]!.y).toBeCloseTo(g.fd, 5);
   });
 
+  it('a tall board pushes the table down by the height the worst column does not need; a short one stays at the top', () => {
+    const tallBoard = geometry(390, 650);
+    expect(tallBoard.topY).toBeGreaterThan(60);
+    // the worst column, uncompressed, still ends exactly inside the board
+    expect(tallBoard.tabY + tallBoard.ch + 6 * tallBoard.fd + 12 * tallBoard.fu).toBeLessThanOrEqual(tallBoard.bottom);
+    const pos = layoutCards(tall(), 1, tallBoard);
+    expect(pos[18]!.y - pos[0]!.y).toBeCloseTo(6 * tallBoard.fd + 12 * tallBoard.fu, 5);
+    expect(geometry(360, 450).topY).toBe(6);
+  });
+
   it('the waste fans in draw 3 and stacks in draw 1', () => {
     const g = geometry(390, 650);
     const s = { ...initialKState(dealFrom(3, 3)), waste: [1, 2, 3, 4], stock: [] };

@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import type { GameProps } from '../../../../games/core/types';
-  import { findHint } from '../../../../games/klondike/hint';
+  import { HintPlanner } from '../../../../games/klondike/hint';
   import type { HintTarget } from '../../../../games/klondike/hint';
-  import { K, allFaceUp, isRed, mv, options, play, rankOf, sourceCard, suitOf, undoLast } from '../../../../games/klondike/rules';
+  import { K, allFaceUp, isRed, isWon, mv, options, play, rankOf, sourceCard, suitOf, undoLast } from '../../../../games/klondike/rules';
   import type { Dest, KPuzzle, KState, Option, Source } from '../../../../games/klondike/rules';
   import { solve } from '../../../../games/klondike/solver';
   import { toast } from '../../lib/toast.svelte';
@@ -66,13 +66,20 @@
 
   onMount(() => {
     const t = intro ? setTimeout(() => (intro = false), 1400) : undefined;
+    // solve once while the player is looking at the deal, so the first Hint answers at once
+    const warm = setTimeout(() => {
+      if (!ctx.done && !destroyed) planner.hint(gs, draw);
+    }, 1800);
     const stop = () => {
       destroyed = true;
       clearTimeout(t);
+      clearTimeout(warm);
     };
     return stop;
   });
   let destroyed = false;
+  const planner = new HintPlanner();
+  let tipShown = false;
 
   // ---- moves --------------------------------------------------------------------------------------------
   /** The last tap's move, kept so that tapping the same card again swaps it for the next destination. */
@@ -114,6 +121,10 @@
     }
     lastTap = { card, prev: gs, opts, i: 0, expect: next.moves };
     commit(next, opts[0]!.dest.k === 'f' ? 'ok' : 'tap');
+    if (opts.length > 1 && !tipShown && !isWon(next)) {
+      tipShown = true;
+      toast('Tap again for the other spot');
+    }
   }
 
   function doDraw(): void {
@@ -141,9 +152,9 @@
       ctx.haptic('tap');
       return;
     }
-    const h = findHint(gs, draw);
+    const h = planner.hint(gs, draw);
     if (!h) {
-      toast('No moves left. Try Undo.');
+      toast('No useful move. Try Undo.');
       ctx.haptic('err');
       return;
     }
@@ -177,7 +188,12 @@
 
   // ---- pointer: tap and drag ----------------------------------------------------------------------------
   let board = $state<HTMLDivElement>();
-  let press: { id: number; sx: number; sy: number; src: Source | null; act: 'stock' | null; card: number } | null = null;
+  let press: { id: number; sx: number; sy: number; src: Source | null; act: 'stock' | null; card: number; touch: boolean } | null = null;
+  /**
+   * A tap is committed by the click that follows it, not by pointerup: on a touch screen that click would
+   * otherwise land on the completion sheet the move has just opened (its backdrop) and close it again.
+   */
+  let tapped: { src: Source | null; act: 'stock' | null; at: number } | null = null;
   let drag = $state.raw<{ codes: number[]; src: Source; dx: number; dy: number } | null>(null);
   const dragSet = $derived(new Set(drag?.codes ?? []));
 
@@ -198,7 +214,8 @@
     const code = el.dataset.code === undefined ? -1 : Number(el.dataset.code);
     const src = act ? null : sourceOf(code);
     if (!act && !src) return;
-    press = { id: e.pointerId, sx: e.clientX, sy: e.clientY, src, act, card: code };
+    tapped = null;
+    press = { id: e.pointerId, sx: e.clientX, sy: e.clientY, src, act, card: code, touch: e.pointerType !== 'mouse' };
     board?.setPointerCapture(e.pointerId);
   }
 
@@ -207,7 +224,7 @@
     const dx = e.clientX - press.sx;
     const dy = e.clientY - press.sy;
     if (!drag) {
-      if (!press.src || Math.hypot(dx, dy) < 8) return;
+      if (!press.src || Math.hypot(dx, dy) < (press.touch ? 16 : 8)) return;
       const src = press.src;
       const codes = src.k === 't' ? gs.tab[src.col]!.slice(src.idx) : [press.card];
       drag = { codes, src, dx, dy };
@@ -228,12 +245,20 @@
     }
     const d = drag;
     drag = null;
-    if (d) {
+    // a drag that never got far from where it started is a tap with a slipping finger
+    if (d && Math.hypot(d.dx, d.dy) >= (geo?.cw ?? 40) * 0.5) {
       drop(d);
       return;
     }
-    if (pr.act === 'stock') doDraw();
-    else if (pr.src) tapSource(pr.src);
+    tapped = { src: pr.src, act: pr.act, at: performance.now() };
+  }
+
+  function click(): void {
+    const t = tapped;
+    tapped = null;
+    if (!t || performance.now() - t.at > 700) return;
+    if (t.act === 'stock') doDraw();
+    else if (t.src) tapSource(t.src);
   }
 
   function cancel(e: PointerEvent): void {
@@ -268,7 +293,19 @@
     const next = pick ? play(gs, pick.move, draw) : null;
     lastTap = null;
     if (!next || !pick) {
+      // put back where it came from: nothing was tried, so nothing to refuse
+      const home = d.src.k === 't' ? colX(g, d.src.col) : d.src.k === 'w' ? colX(g, 1) : colX(g, 3 + d.src.suit);
+      if (Math.abs(cx - (home + g.cw / 2)) <= g.cw * 0.75) return;
       reject(d.codes[0]!);
+      return;
+    }
+    if (isWon(next)) {
+      // keep a stray click from the same gesture off the completion sheet that opens
+      busy = true;
+      setTimeout(() => {
+        busy = false;
+        if (!destroyed) commit(next, 'ok');
+      }, 300);
       return;
     }
     commit(next, pick.dest.k === 'f' ? 'ok' : 'tap');
@@ -287,20 +324,21 @@
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'SELECT' || tag === 'INPUT') return;
     const k = e.key.toLowerCase();
-    if (k === 'u') doUndo();
+    const digit = /^(?:Digit|Numpad)([1-7])$/.exec(e.code);
+    if (digit) {
+      // 1..7: the card on top of that column; Shift+1..7: the whole face-up run (physical keys, any layout)
+      const col = Number(digit[1]) - 1;
+      const cards = gs.tab[col];
+      if (!cards || cards.length === 0) return;
+      tapSource({ k: 't', col, idx: e.shiftKey ? gs.down[col]! : cards.length - 1 });
+    } else if (k === 'u') doUndo();
     else if (k === 'h') doHint();
     else if (k === 'f') void doFinish();
     else if (k === 'd' || (k === ' ' && tag !== 'BUTTON')) {
       e.preventDefault();
       doDraw();
     } else if (k === 'w') tapSource({ k: 'w' });
-    else if (/^[1-7]$/.test(k) || /^[!@#$%^&*]$/.test(e.key)) {
-      // 1..7: the card on top of that column; Shift+1..7: the whole face-up run
-      const col = e.shiftKey ? '!@#$%^&'.indexOf(e.key) : Number(k) - 1;
-      const cards = gs.tab[col];
-      if (!cards || cards.length === 0) return;
-      tapSource({ k: 't', col, idx: e.shiftKey ? gs.down[col]! : cards.length - 1 });
-    } else return;
+    else return;
     if (k !== 'tab') (e.target as HTMLElement | null)?.blur?.();
   }
 
@@ -332,6 +370,7 @@
     onpointermove={move}
     onpointerup={up}
     onpointercancel={cancel}
+    onclick={click}
   >
     {#if geo}
       <!-- empty places -->
@@ -395,7 +434,7 @@
 
   <div class="status" aria-live="polite">
     <span class="win">✓ Every deal is winnable</span>
-    <span class="count-moves" data-testid="kl-status">{status} · <span data-testid="kl-moves">{gs.moves}</span> moves</span>
+    <span class="count-moves" data-testid="kl-status">{status} · <span data-testid="kl-moves">{gs.moves}</span> {gs.moves === 1 ? 'move' : 'moves'}</span>
   </div>
 
   <div class="bar">

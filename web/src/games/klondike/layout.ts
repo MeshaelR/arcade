@@ -45,9 +45,14 @@ export function geometry(boardW: number, boardH: number): Geo {
   }
   const ch = Math.round(cw * 1.4);
   const gridW = 7 * cw + 6 * gap;
-  const topY = 6;
+  const fd = Math.max(fdMin, Math.round(ch * 0.19));
+  const fu = Math.max(fuMin, Math.round(ch * 0.36));
+  // A tall screen has room the worst column never uses: push the table down by that much, so the stock, waste
+  // and foundations sit in thumb reach and nothing compresses earlier than it would at the top.
+  const slack = boardH - (6 + 2 * ch + ROW_GAP + 6 * fd + 12 * fu + 4);
+  const topY = 6 + Math.max(0, Math.floor(slack));
   const tabY = topY + ch + ROW_GAP;
-  return { cw, ch, gap, x0: Math.round((boardW - gridW) / 2), topY, tabY, bottom: boardH - 4, fd: Math.max(fdMin, Math.round(ch * 0.19)), fu: Math.max(fuMin, Math.round(ch * 0.36)), fdMin, fuMin };
+  return { cw, ch, gap, x0: Math.round((boardW - gridW) / 2), topY, tabY, bottom: boardH - 4, fd, fu, fdMin, fuMin };
 }
 
 export const colX = (g: Geo, c: number): number => g.x0 + c * (g.cw + g.gap);

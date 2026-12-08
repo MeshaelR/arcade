@@ -34,10 +34,13 @@ function destOfMove(m: number): Dest {
 }
 const same = (a: Dest, b: Dest) => a.k === b.k && (a.k === 'f' || a.col === (b as { col: number }).col);
 
+// Touch input throughout: a tap commits on the click that follows it, and that click must not reach the completion sheet.
+test.use({ hasTouch: true });
+
 const TOP_LEFT = { position: { x: 8, y: 8 } }; // the strip of a card that is never covered
 
 async function tapCard(page: Page, code: number) {
-  await page.getByTestId(`card-${code}`).click(TOP_LEFT);
+  await page.getByTestId(`card-${code}`).tap(TOP_LEFT);
 }
 
 /** A box that has stopped moving (cards slide for 200 ms after every move). */
@@ -86,7 +89,7 @@ const table = (page: Page) =>
 async function exec(page: Page, s: KState, m: number, how: 'tap' | 'drag'): Promise<'draw' | 'tap' | 'cycle' | 'drag'> {
   const kind = mvKind(m);
   if (kind === K.DRAW || kind === K.RECYCLE) {
-    await page.getByTestId('stock').click();
+    await page.getByTestId('stock').tap();
     return 'draw';
   }
   const src = sourceOfMove(s, m);
@@ -135,6 +138,8 @@ test('plays a Draw 1 deal to the completion sheet by tapping and dragging; a rel
     }
   }
   expect(isDone(st)).toBe(true);
+  await expect(page.getByTestId('done-sheet')).toBeVisible();
+  await page.waitForTimeout(800); // the click that follows the winning tap must not close the sheet
   await expect(page.getByTestId('done-sheet')).toBeVisible();
   await expect(page.getByTestId('done-time')).toBeVisible();
   await expect(page.getByTestId('done-sheet')).toContainText(String(plan.length));
@@ -296,4 +301,32 @@ test('desktop: mouse and physical keyboard play it', async ({ browser }) => {
   await expect(page.getByTestId('kl-moves')).toHaveText('5');
   await expect(page.locator('.card.found')).toHaveCount(1);
   await ctx.close();
+});
+
+test('a thumb that slips 12 px on a card still taps it; Shift+digit works on any keyboard layout', async ({ page }) => {
+  test.setTimeout(60_000);
+  await createProfile(page, uniqueName('Ks'));
+  await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+  await expect(page.getByTestId('kl-board')).toBeVisible();
+  await page.waitForTimeout(1700);
+  const { p, plan } = solutionFor('draw1', SEED);
+  const st = logic.initialState(p);
+  const code = sourceCard(st, sourceOfMove(st, plan[0]!));
+  const box = (await page.getByTestId(`card-${code}`).boundingBox())!;
+  const x = box.x + 10;
+  const y = box.y + 10;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 4, y: y + 6 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 6, y: y + 11 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.getByTestId('kl-moves')).toHaveText('1');
+  await expect(page.getByTestId('kl-status')).toContainText('1 move');
+  await expect(page.getByTestId('kl-status')).not.toContainText('1 moves');
+  await page.getByTestId('kl-undo').click();
+  await expect(page.getByTestId('kl-moves')).toHaveText('2');
+  // a Canadian-French Shift+2 produces "é"; only the physical key says which column was meant
+  const col = mvA(plan[0]!);
+  await page.evaluate((c) => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'É', code: `Digit${c + 1}`, shiftKey: true })), col);
+  await expect(page.getByTestId('kl-moves')).toHaveText('3');
 });
