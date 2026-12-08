@@ -20,8 +20,8 @@ export function navigate(href: string, opts: { replace?: boolean } = {}): void {
   }
   const next = url.pathname + url.search;
   if (next !== location.pathname + location.search) {
-    if (opts.replace) history.replaceState(null, '', next);
-    else history.pushState(null, '', next);
+    if (opts.replace) history.replaceState(history.state, '', next);
+    else history.pushState({ from: location.pathname }, '', next); // remembers where we came from, see goHome()
   }
   sync();
   window.scrollTo(0, 0);
@@ -38,4 +38,15 @@ export function startRouter(): void {
     e.preventDefault();
     navigate(a.pathname + a.search);
   });
+}
+
+/**
+ * Leave a puzzle for Home without growing the history stack: when the entry before this one is Home,
+ * step back to it; otherwise (deep link, or a puzzle chained from a puzzle) replace this entry with Home.
+ * Back from Home then leaves the app instead of re-entering puzzles.
+ */
+export function goHome(): void {
+  const from = (history.state as { from?: string } | null)?.from;
+  if (from === '/') history.back();
+  else navigate('/', { replace: true });
 }

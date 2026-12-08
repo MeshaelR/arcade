@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { GAME_META } from '../../../games/meta';
+  import { ALL_GAME_META, GAME_META } from '../../../games/meta';
   import type { GameMeta } from '../../../games/core/types';
   import Avatar from '../components/Avatar.svelte';
   import AppHeader from '../components/AppHeader.svelte';
@@ -11,11 +11,22 @@
   import { rollSeed } from '../lib/seed';
   import { getSession, sessionState } from '../lib/session.svelte';
   import { syncState } from '../lib/sync-state.svelte';
-  import { dayLabel, torontoDay } from '../lib/torontoDate';
+  import { today } from '../lib/today.svelte';
+  import { dayLabel } from '../lib/torontoDate';
   import type { BoardCell, SavePayload } from '../lib/types';
   import { dailyKey, sandboxKey } from '../lib/types';
 
-  const day = torontoDay();
+  // Reactive: it moves when midnight passes while the app stays open (see startLifecycle).
+  const day = $derived(today.day);
+  // Fixture games (the shell's own e2e game) are hidden from people; the test suite switches them on.
+  const showFixtures = (() => {
+    try {
+      return localStorage.getItem('arcade.demo') === '1';
+    } catch {
+      return false;
+    }
+  })();
+  const games = showFixtures ? ALL_GAME_META : GAME_META;
   let saves = $state.raw<{ key: string; payload: SavePayload }[]>([]);
 
   // Re-read the local saves whenever sync or a profile switch changes them.
@@ -55,14 +66,14 @@
       .filter(({ key, payload }) => {
         if (payload.done) return false;
         const [game, kind] = key.split(':');
-        if (!GAME_META.some((m) => m.id === game)) return false;
+        if (!games.some((m) => m.id === game)) return false;
         return kind === 'sandbox' || kind === 'random' || key === dailyKey(game!, day);
       })
       .sort((a, b) => Date.parse(b.payload.updatedAt) - Date.parse(a.payload.updatedAt))
       .slice(0, 4)
       .map(({ key, payload }) => {
         const [game, kind] = key.split(':') as [string, string];
-        const m = GAME_META.find((g) => g.id === game)!;
+        const m = games.find((g) => g.id === game)!;
         const href = kind === 'random' ? playHref(game, { seed: payload.seed, variant: payload.variant }) : playHref(game);
         const label = kind === 'daily' ? 'Daily' : kind === 'random' ? `#${payload.seed}` : (payload.summary ?? 'Sandbox');
         return { key, m, href, label };
@@ -77,12 +88,13 @@
     if (!c) return '–';
     if (g.kind === 'sandbox') return c.summary ?? '–';
     if (c.daily) return c.daily.solved ? `✓ ${fmtTime(c.daily.timeMs)}` : '✗';
-    return c.inProgress ? '…' : '–';
+    return c.inProgress ? 'Playing' : '–';
   }
 </script>
 
 <AppHeader title="Arcade">
   {#snippet right()}
+    <a class="gear" href="/about" aria-label="Settings" data-testid="settings-link">⚙</a>
     <Avatar />
   {/snippet}
 </AppHeader>
@@ -102,7 +114,7 @@
   <section aria-label="Games">
     <h2>Today <small>{dayLabel(day)}</small></h2>
     <div class="grid" data-testid="tiles">
-      {#each GAME_META as g (g.id)}
+      {#each games as g (g.id)}
         {@const st = status(g)}
         {@const streak = g.kind === 'sandbox' ? 0 : streakOf(g.id)}
         <div class="tile" data-testid={`tile-${g.id}`}>
@@ -126,23 +138,30 @@
       <p class="muted">{board.loading ? 'Loading…' : 'The board appears once you are online.'}</p>
     {:else}
       {#if board.offline}<p class="muted small">Offline: showing the last saved board.</p>{/if}
-      <div class="players">
-        {#each board.data.players as p (p.id)}
-          <div class="player" class:me={p.id === profile.current?.id} data-testid={`board-player-${p.name}`}>
-            <h3>{p.name}{#if p.id === profile.current?.id} <small>(you)</small>{/if}</h3>
-            <ul>
-              {#each GAME_META as g (g.id)}
-                {@const c = p.games[g.id]}
-                <li data-testid={`board-${p.name}-${g.id}`}>
-                  <span aria-hidden="true">{g.icon}</span>
-                  <span class="sr-only">{g.name}</span>
-                  <span class="val">{cell(c, g)}</span>
-                  {#if c && c.streak > 0}<span class="fl">🔥{c.streak}</span>{/if}
-                </li>
+      <div class="wrap">
+        <table data-testid="board-table">
+          <thead>
+            <tr>
+              <th scope="col"><span class="sr-only">Game</span></th>
+              {#each board.data.players as p (p.id)}
+                <th scope="col" class:me={p.id === profile.current?.id} data-testid={`board-player-${p.name}`}>{p.name}{#if p.id === profile.current?.id}{' '}<small>(you)</small>{/if}</th>
               {/each}
-            </ul>
-          </div>
-        {/each}
+            </tr>
+          </thead>
+          <tbody>
+            {#each games as g (g.id)}
+              <tr>
+                <th scope="row"><span aria-hidden="true">{g.icon}</span> {g.name}</th>
+                {#each board.data.players as p (p.id)}
+                  {@const c = p.games[g.id]}
+                  <td class:me={p.id === profile.current?.id} data-testid={`board-${p.name}-${g.id}`}>
+                    <span class="val">{cell(c, g)}</span>{#if c && c.streak > 0}<span class="fl">🔥{c.streak}</span>{/if}
+                  </td>
+                {/each}
+              </tr>
+            {/each}
+          </tbody>
+        </table>
       </div>
     {/if}
   </section>
@@ -199,7 +218,7 @@
     color: var(--muted);
   }
   .status.ok {
-    color: var(--ok);
+    color: var(--ok-text);
     font-weight: 700;
   }
   .status.prog {
@@ -247,48 +266,57 @@
     color: var(--muted);
     font-weight: 400;
   }
-  .players {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
+  .gear {
+    width: var(--tap);
+    height: var(--tap);
+    display: grid;
+    place-items: center;
+    font-size: 1.4rem;
+    text-decoration: none;
+    color: var(--muted);
   }
-  .player {
+  .wrap {
+    overflow-x: auto;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 10px 12px;
   }
-  .player.me {
-    border-color: var(--accent);
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
   }
-  h3 {
-    margin: 0 0 6px;
-    font-size: 1.05rem;
+  th,
+  td {
+    padding: 8px 10px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+    vertical-align: middle;
   }
-  h3 small {
+  tbody tr:last-child > * {
+    border-bottom: 0;
+  }
+  thead th {
+    font-size: 0.85rem;
+    white-space: nowrap;
+  }
+  thead th.me,
+  td.me {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  th small {
     font-weight: 400;
     color: var(--muted);
   }
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 4px 12px;
-  }
-  li {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 28px;
-    font-size: 0.9rem;
+  tbody th {
+    font-weight: 600;
+    white-space: nowrap;
   }
   .val {
     font-variant-numeric: tabular-nums;
   }
   .fl {
-    margin-left: auto;
+    margin-left: 6px;
     font-size: 0.85rem;
   }
   .muted {

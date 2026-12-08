@@ -20,6 +20,11 @@ export function applySettings(): void {
   const r = document.documentElement;
   if (settings.theme === 'system') r.removeAttribute('data-theme');
   else r.setAttribute('data-theme', settings.theme);
+  // The browser / status bar colour follows the override too (the two tags are keyed on the system scheme).
+  const light = document.getElementById('tc-light');
+  const dark = document.getElementById('tc-dark');
+  light?.setAttribute('content', settings.theme === 'dark' ? '#14201f' : '#f4f1ea');
+  dark?.setAttribute('content', settings.theme === 'light' ? '#f4f1ea' : '#14201f');
   if (settings.palette === 'cb') r.setAttribute('data-palette', 'cb');
   else r.removeAttribute('data-palette');
 }

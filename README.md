@@ -14,19 +14,23 @@ Env: `PORT`, `ARCADE_DB` (default `/data/arcade.sqlite`), `ARCADE_DIST`, `ARCADE
 `npm run verify` = `check` (tsc games/server/e2e + svelte-check), `test` (vitest), `test:server` (bun test),
 `build`, `budgets` (initial JS <= 150 KB gz, each game its own lazy chunk, precache <= 3 MB), `test:e2e`
 (Playwright against the real server on `PORT`, default 4300, temp DB; first run: `npx playwright install chromium`).
-`/kit` is an unlinked gallery of the shared components (Keyboard, NumPad, Board, Tile) at phone size.
+The shell specs drive `demo`, a hidden fixture game nobody owns (`/play/demo`), never a real game. `/kit` is an unlinked gallery of the shared components (Keyboard, NumPad, Board, Tile) at phone size.
 
 ## Deploy
 CI (`.github/workflows/build.yml`) pushes `ghcr.io/meshaelr/arcade:<YYYYMMDD>-<shortsha>` and `:<fullsha>`.
 Run it as `docker run -p 8080:8080 -v arcade-data:/data <image>` behind a TLS proxy (the service worker needs HTTPS);
 the public hostname is the proxy's business. Health: `GET /healthz`. Runs as uid 1000, idle RSS about 17 MB.
+First rollout: (1) a mounted volume is root-owned, so the pod needs `securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}`
+(only `/data` is written; a read-only root filesystem works); (2) GitHub creates the ghcr package private: after the first CI push
+set it to public (Package settings, Change visibility) or give the cluster an imagePullSecret.
 
 ## Backup and restore
 The server writes a consistent copy with `VACUUM INTO` one minute after start and every 24 h to
 `/data/backup/arcade-<weekday 0-6>.sqlite` (7 rolling files), so volume-level backups always hold a good copy.
 On demand: `docker exec <ctr> bun /app/backup.js /data/manual.sqlite` (or `bun server/backup.ts out.sqlite`).
 Restore: stop the server, copy a backup over `/data/arcade.sqlite`, delete `arcade.sqlite-wal` and `-shm`, start.
-Devices re-sync from the server, so a lost phone loses nothing.
+Devices re-sync from the server, so a lost phone loses nothing; and if the server is restored from an older copy, each device
+re-registers its profile under the same id and re-sends its saves and unsent results.
 
 ## How to add a game (the games exist as stubs; replace them)
 A game agent edits ONLY these files. Never edit `games/core/*`, `games/meta.ts`, `web/src/games/registry.ts`,
@@ -34,7 +38,10 @@ A game agent edits ONLY these files. Never edit `games/core/*`, `games/meta.ts`,
 1. `games/<id>/meta.ts`: name, icon, `variants` (>= 1), `dailyVariant`, blurb. Static, no imports beyond the type.
 2. `games/<id>/index.ts`: default-export a `GameLogic` (`games/core/types.ts`), spreading `...meta`.
    Pure TypeScript, no DOM: `generate(seed, variant)` must be deterministic (use `rng(seed)` from `games/core/prng.ts`; never
-   `Math.random` or `Date`). Bump `genVersion` whenever output for an existing seed changes. State must be JSON-serializable.
+   `Math.random` or `Date`). Bump `genVersion` whenever output for an existing seed OR the shape of the state changes. State must be
+   JSON-serializable and under about 50 KB (it is saved and synced on every move): undo = a short capped list of compact moves,
+   never board snapshots. Optional hooks: `validate` (reject a state you cannot read; the shell then restarts the puzzle) and
+   `merge` (sandbox games whose saves only grow: a set union keeps both devices' progress).
    Put data (word lists, JSON) in `games/<id>/`; it is bundled into that game's lazy chunk and precached.
 3. `games/<id>/*.test.ts` (vitest). The generic contract test in `games/contract.test.ts` already covers every game.
 4. `web/src/games/<id>/Game.svelte`: props `{ puzzle, state, update, ctx }` (`GameProps<P, S>`). Render the play surface and your own

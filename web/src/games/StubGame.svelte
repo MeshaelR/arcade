@@ -54,7 +54,7 @@
     margin-top: 16px;
   }
   .done {
-    color: var(--ok);
+    color: var(--ok-text);
     font-weight: 700;
     margin-top: 12px;
   }

@@ -33,10 +33,37 @@ CREATE TABLE IF NOT EXISTS progress(
   payload_json TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   received_at TEXT NOT NULL,
+  done INTEGER NOT NULL DEFAULT 0,
+  summary TEXT,
   PRIMARY KEY(player, key)
 );
 CREATE INDEX IF NOT EXISTS progress_received ON progress(player, received_at);
 `;
+
+/** Older files lack progress.done/summary (the board reads them without parsing payloads) and the one-daily-per-day index. */
+function migrate(db: Database): void {
+  const cols = (db.query('PRAGMA table_info(progress)').all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes('done')) {
+    db.run('ALTER TABLE progress ADD COLUMN done INTEGER NOT NULL DEFAULT 0');
+    db.run('ALTER TABLE progress ADD COLUMN summary TEXT');
+    for (const r of db.query('SELECT player, key, payload_json FROM progress').all() as { player: string; key: string; payload_json: string }[]) {
+      try {
+        const p = JSON.parse(r.payload_json) as { done?: unknown; summary?: unknown };
+        db.run('UPDATE progress SET done = ?, summary = ? WHERE player = ? AND key = ?', [
+          p.done === true ? 1 : 0,
+          typeof p.summary === 'string' ? p.summary.slice(0, 40) : null,
+          r.player,
+          r.key,
+        ]);
+      } catch {
+        /* corrupt row: leave the defaults */
+      }
+    }
+  }
+  // One daily result per player, game and day: the FIRST received counts, whatever variant or genVersion a later one carries.
+  db.run("DELETE FROM results WHERE mode = 'daily' AND rowid NOT IN (SELECT MIN(rowid) FROM results WHERE mode = 'daily' GROUP BY player, game, day)");
+  db.run("CREATE UNIQUE INDEX IF NOT EXISTS results_daily_once ON results(player, game, day) WHERE mode = 'daily'");
+}
 
 export function openDb(path: string): Database {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -47,6 +74,7 @@ export function openDb(path: string): Database {
   db.run('PRAGMA foreign_keys = ON');
   db.run('PRAGMA cache_size = -2000');
   db.run(SCHEMA);
+  migrate(db);
   return db;
 }
 

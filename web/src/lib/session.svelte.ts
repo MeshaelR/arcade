@@ -1,10 +1,15 @@
+import { registry } from '../games/registry';
+import { api } from './api';
 import { loadBoard } from './board.svelte';
 import { openProfileDb } from './idb';
 import { Outbox } from './outbox';
 import { profile } from './profile.svelte';
 import type { Profile } from './profile.svelte';
 import { SaveStore } from './saves';
+import type { StateMerger } from './merge';
 import { syncState } from './sync-state.svelte';
+import { refreshToday } from './today.svelte';
+import { toast } from './toast.svelte';
 
 export interface Session {
   profile: Profile;
@@ -29,7 +34,8 @@ export function useProfile(p: Profile | null): void {
   }
   const open = (async (): Promise<Session> => {
     const db = await openProfileDb(p.id);
-    return { profile: p, saves: new SaveStore(p.id, db), outbox: new Outbox(db) };
+    const recover = () => reregister(p);
+    return { profile: p, saves: new SaveStore(p.id, db, { recover, mergeFor }), outbox: new Outbox(db, recover) };
   })();
   current = open;
   void open.then((s) => {
@@ -39,6 +45,46 @@ export function useProfile(p: Profile | null): void {
     syncState.version++;
     void refreshAll(true);
   });
+}
+
+/**
+ * The server lost this profile (database restored from an older backup, or a new volume): register it again
+ * under the same id so this device's saves and unsent results can be sent. One attempt at a time.
+ */
+const registering = new Map<string, Promise<boolean>>();
+function reregister(p: Profile): Promise<boolean> {
+  let r = registering.get(p.id);
+  if (!r) {
+    r = api
+      .createPlayer(p.name, p.id)
+      .then((got) => {
+        if (got.id === p.id) return true;
+        toast('This name already belongs to someone else on the server');
+        return false;
+      })
+      .catch(() => false)
+      .finally(() => setTimeout(() => registering.delete(p.id), 30_000));
+    registering.set(p.id, r);
+  }
+  return r;
+}
+
+/** A game that defines merge() (alchemy) combines two diverged saves instead of letting the newer one win. */
+async function mergeFor(key: string, local: { seed: number; variant: string }): Promise<StateMerger | undefined> {
+  const entry = registry[key.split(':')[0]!];
+  if (!entry) return undefined;
+  try {
+    const logic = (await entry.logic()).default;
+    if (!logic.merge) return undefined;
+    const puzzle = logic.generate(local.seed, local.variant);
+    return (a, b) => {
+      const state = logic.merge!(puzzle, a, b);
+      const summary = logic.summary?.(puzzle, state);
+      return summary === undefined ? { state } : { state, summary };
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 export function getSession(): Promise<Session> {
@@ -74,14 +120,23 @@ export function startLifecycle(): void {
   };
   window.addEventListener('online', online);
   window.addEventListener('offline', () => (syncState.online = false));
+  // "Today" can move while the app sits open (a phone PWA resumed next morning): re-read it whenever we might have been away.
+  const checkDay = () => {
+    if (refreshToday()) void refreshAll(true);
+  };
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void refreshAll();
-    else flushBeacon();
+    if (document.visibilityState === 'visible') {
+      checkDay();
+      void refreshAll();
+    } else flushBeacon();
   });
+  window.addEventListener('focus', checkDay);
   window.addEventListener('pagehide', () => flushBeacon());
   setInterval(() => {
+    if (document.visibilityState === 'visible') checkDay();
     if (document.visibilityState === 'visible' && navigator.onLine) void refreshAll();
   }, 45_000);
+  setInterval(() => document.visibilityState === 'visible' && checkDay(), 30_000);
   if (profile.current) useProfile(profile.current);
   void navigator.storage?.persist?.().then((ok) => (syncState.persisted = ok)).catch(() => undefined);
 }

@@ -1,17 +1,19 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import type { Component } from 'svelte';
+  import { incomingWins } from '../../../games/core/merge';
   import type { GameCtx, GameLogic, GameProps } from '../../../games/core/types';
   import { registry } from '../games/registry';
   import { fmtTime } from '../lib/format';
   import { haptic } from '../lib/haptics';
   import type { Plan } from '../lib/plan';
   import { playHref } from '../lib/router';
-  import { navigate } from '../lib/router.svelte';
+  import { goHome, navigate } from '../lib/router.svelte';
   import { rollSeed, uuid } from '../lib/seed';
   import { afterResult, getSession } from '../lib/session.svelte';
   import type { Session } from '../lib/session.svelte';
   import { copyText, shareText } from '../lib/share';
+  import { syncState } from '../lib/sync-state.svelte';
   import { GameTimer } from '../lib/timer';
   import { dayLabel } from '../lib/torontoDate';
   import { toast } from '../lib/toast.svelte';
@@ -26,8 +28,14 @@
   const { meta, mode } = plan;
 
   type AnyLogic = GameLogic<unknown, unknown>;
+  /** How long opening a puzzle waits for the first server sync, so a second device sees the other one's progress. */
+  const SYNC_WAIT_MS = 1800;
+  const EPOCH = '1970-01-01T00:00:00.000Z';
+
   let phase = $state<'loading' | 'ready' | 'error'>('loading');
   let errorMsg = $state('');
+  let canRestart = $state(false);
+  let boundaryKey = $state(0);
   let Comp = $state.raw<Component<GameProps<unknown, unknown>> | null>(null);
   let puzzle = $state.raw<unknown>(null);
   let gstate = $state.raw<unknown>(null);
@@ -41,8 +49,14 @@
 
   let logic: AnyLogic | null = null;
   let session: Session | null = null;
-  let timer = new GameTimer();
-  let touched = false;
+  let timer = $state.raw(new GameTimer());
+  /**
+   * True once the player has made a move in THIS visit. Only then does the shell write anything back, and
+   * only moves advance updatedAt (the last-write-wins clock): glancing at a puzzle never makes a stale
+   * copy look like the newest write.
+   */
+  let moved = false;
+  let lastMoveAt = '';
 
   const ctx: GameCtx = $derived({
     mode,
@@ -56,6 +70,15 @@
 
   const subtitle = $derived(mode === 'daily' ? `Daily · ${dayLabel(plan.day!)}` : mode === 'random' ? `Random #${plan.seed}` : 'Sandbox');
 
+  /** A move happened now: advance the last-write-wins clock (strictly past what was loaded). */
+  function stamp(): void {
+    let t = Date.now();
+    const prev = Date.parse(lastMoveAt);
+    if (!Number.isNaN(prev) && t <= prev) t = prev + 1;
+    lastMoveAt = new Date(t).toISOString();
+    moved = true;
+  }
+
   function payload(): SavePayload {
     const l = logic!;
     const p: SavePayload = {
@@ -65,7 +88,7 @@
       genVersion: l.genVersion,
       variant: plan.variant,
       seed: plan.seed,
-      updatedAt: new Date().toISOString(),
+      updatedAt: lastMoveAt,
     };
     if (done) p.solved = solved;
     const summary = l.summary?.(puzzle, gstate);
@@ -74,8 +97,45 @@
   }
 
   async function persist(): Promise<void> {
-    if (!session || !logic || phase !== 'ready') return;
+    if (!moved || !session || !logic || phase !== 'ready') return;
     await session.saves.put(plan.key, payload());
+  }
+
+  /** A saved row this game can read: right generation and variant, and a state its own code accepts. */
+  function usable(saved: SavePayload): boolean {
+    const l = logic;
+    if (!l || saved.genVersion !== l.genVersion || saved.variant !== plan.variant) return false;
+    try {
+      if (l.validate && !l.validate(puzzle, saved.state)) return false;
+      l.score(puzzle, saved.state);
+      if (!saved.done) l.isComplete(puzzle, saved.state);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function showDone(): void {
+    timer.pause();
+    elapsed = timer.elapsed();
+    let sc = { moves: 0, hints: 0 };
+    try {
+      sc = logic!.score(puzzle, gstate);
+    } catch {
+      /* unreadable finished state: the time still stands */
+    }
+    stats = { timeMs: elapsed, moves: sc.moves, hints: sc.hints };
+    doneOpen = true;
+  }
+
+  function adopt(saved: SavePayload): void {
+    gstate = saved.state;
+    timer = new GameTimer(saved.elapsedMs);
+    done = saved.done;
+    solved = !!saved.solved;
+    lastMoveAt = saved.updatedAt;
+    elapsed = timer.elapsed();
+    if (done) showDone();
   }
 
   async function load(): Promise<void> {
@@ -86,25 +146,21 @@
       logic = lm.default as AnyLogic;
       session = s;
       puzzle = logic.generate(plan.seed, plan.variant);
+      // Ask the server first (briefly), so a second device or a fresh install opens the real state, not an empty one.
+      if (navigator.onLine) await Promise.race([s.saves.sync(), new Promise((r) => setTimeout(r, SYNC_WAIT_MS))]);
       const saved = await s.saves.get(plan.key);
-      if (saved && saved.genVersion === logic.genVersion && saved.variant === plan.variant) {
-        gstate = saved.state;
-        timer = new GameTimer(saved.elapsedMs);
-        done = saved.done;
-        solved = !!saved.solved;
-        touched = true;
-      } else {
-        gstate = logic.initialState(puzzle);
-        timer = new GameTimer(0);
+      gstate = logic.initialState(puzzle);
+      timer = new GameTimer(0);
+      if (saved && usable(saved)) {
+        adopt(saved);
+      } else if (saved) {
+        console.warn('discarding an unreadable or outdated save for', plan.key);
       }
       elapsed = timer.elapsed();
       Comp = cm.default as Component<GameProps<unknown, unknown>>;
+      canRestart = true;
       phase = 'ready';
-      if (done) {
-        const sc = logic.score(puzzle, gstate);
-        stats = { timeMs: elapsed, moves: sc.moves, hints: sc.hints };
-        doneOpen = true;
-      } else if (mode !== 'sandbox' && logic.isComplete(puzzle, gstate)) {
+      if (!done && mode !== 'sandbox' && logic.isComplete(puzzle, gstate)) {
         await finish(); // saved state is complete but was never marked done (crash between steps)
       }
     } catch (e) {
@@ -114,10 +170,27 @@
     }
   }
 
+  // Another device finished or moved on while this puzzle sat open and untouched: take its state.
+  $effect(() => {
+    void syncState.version;
+    if (phase !== 'ready') return;
+    untrack(() => void adoptNewer());
+  });
+  async function adoptNewer(): Promise<void> {
+    if (!session || !logic) return;
+    const saved = await session.saves.get(plan.key);
+    if (!saved || phase !== 'ready' || !logic) return;
+    const mine = { updatedAt: lastMoveAt || EPOCH, done, genVersion: logic.genVersion, elapsedMs: timer.elapsed() };
+    // after a move of our own only a FINISHED copy from elsewhere overrides us (a finished daily is final)
+    if (moved && !(saved.done && !done)) return;
+    if (!incomingWins(mine, saved) || !usable(saved)) return;
+    adopt(saved);
+  }
+
   function update(next: unknown): void {
     if (done || phase !== 'ready' || !logic) return;
     gstate = next;
-    touched = true;
+    stamp();
     if (mode !== 'sandbox' && logic.isComplete(puzzle, next)) {
       void finish();
       return;
@@ -125,10 +198,26 @@
     void persist();
   }
 
+  /** Throw away a saved state the game cannot show and start the puzzle over. */
+  function restart(): void {
+    if (!logic) return;
+    gstate = logic.initialState(puzzle);
+    timer = new GameTimer(0);
+    done = false;
+    solved = false;
+    doneOpen = false;
+    elapsed = 0;
+    boundaryKey++;
+    if (phase === 'error') phase = 'ready';
+    stamp();
+    void persist();
+  }
+
   let finishing = false;
   async function finish(): Promise<void> {
     if (finishing || done || !logic || !session) return;
     finishing = true;
+    stamp();
     timer.pause();
     elapsed = timer.elapsed();
     const sc = logic.score(puzzle, gstate);
@@ -177,12 +266,13 @@
   function newRandom() {
     infoOpen = false;
     doneOpen = false;
-    navigate(playHref(plan.game, { seed: rollSeed(), variant: plan.variant }));
+    // a finished puzzle is replaced in history, so Back does not walk through every puzzle played
+    navigate(playHref(plan.game, { seed: rollSeed(), variant: plan.variant }), { replace: done });
   }
   function setVariant(v: string) {
     navigate(playHref(plan.game, { seed: plan.seed, variant: v }), { replace: true });
   }
-  const home = () => navigate('/');
+  const home = () => goHome();
 
   // Timer: runs only while visible, no modal is open, and the puzzle is live.
   $effect(() => {
@@ -200,12 +290,12 @@
       hidden = document.hidden;
       if (hidden) {
         timer.pause();
-        if (touched && !done) void persist();
+        if (moved && !done) void persist();
       }
     };
     const pagehide = () => {
       timer.pause();
-      if (touched && !done) void persist();
+      if (moved && !done) void persist();
     };
     document.addEventListener('visibilitychange', vis);
     window.addEventListener('pagehide', pagehide);
@@ -213,7 +303,7 @@
       clearInterval(tick);
       document.removeEventListener('visibilitychange', vis);
       window.removeEventListener('pagehide', pagehide);
-      if (touched && !done && phase === 'ready') {
+      if (moved && !done && phase === 'ready') {
         timer.pause();
         void persist();
       }
@@ -259,10 +349,26 @@
       <div class="note">
         <p>Could not open this puzzle.</p>
         <p class="err">{errorMsg}</p>
-        <button type="button" class="btn" onclick={home}>Home</button>
+        <div class="actions">
+          {#if canRestart}<button type="button" class="btn primary" onclick={restart} data-testid="restart">Restart this puzzle</button>{/if}
+          <button type="button" class="btn" onclick={home}>Home</button>
+        </div>
       </div>
     {:else if Comp}
-      <Comp {puzzle} state={gstate} {update} {ctx} />
+      {#key boundaryKey}
+        <svelte:boundary>
+          <Comp {puzzle} state={gstate} {update} {ctx} />
+          {#snippet failed()}
+            <div class="note" data-testid="game-error">
+              <p>This puzzle's saved progress could not be shown.</p>
+              <div class="actions">
+                <button type="button" class="btn primary" onclick={restart} data-testid="restart">Restart this puzzle</button>
+                <button type="button" class="btn" onclick={home}>Home</button>
+              </div>
+            </div>
+          {/snippet}
+        </svelte:boundary>
+      {/key}
     {/if}
   </main>
 </div>
@@ -306,7 +412,7 @@
     align-items: center;
     gap: 2px;
     min-height: 52px;
-    padding: calc(2px + var(--sat)) 6px 2px;
+    padding: calc(2px + var(--sat-hdr)) 6px 2px;
   }
   .title {
     flex: 1;
@@ -334,8 +440,8 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: var(--tap);
-    padding: 0 12px;
+    min-height: calc(var(--tap) + 8px);
+    padding: 4px 12px;
     border-top: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
     background: var(--surface);
@@ -352,14 +458,14 @@
     flex: 1;
   }
   select {
-    min-height: 36px;
+    min-height: var(--tap);
     border-radius: 8px;
     border: 1px solid var(--border);
     background: var(--bg);
     padding: 0 8px;
   }
   .chip {
-    min-height: 36px;
+    min-height: var(--tap);
     padding: 0 12px;
     border-radius: 999px;
     border: 1px solid var(--border);

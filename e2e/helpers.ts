@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { torontoDay } from '../web/src/lib/torontoDate.ts';
 
 export const today = () => torontoDay();
@@ -48,4 +48,24 @@ export async function outboxCount(page: Page, id: string): Promise<number> {
       }),
     id,
   );
+}
+
+/** A second phone: same viewport and touch settings, with the fixture game switched on. */
+export async function newDevice(browser: Browser): Promise<BrowserContext> {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await ctx.addInitScript(() => {
+      try {
+        localStorage.setItem('arcade.demo', '1');
+      } catch {
+        /* about:blank has no storage */
+      }
+    });
+  return ctx;
+}
+
+/** The payload the server holds for a save key, or undefined. */
+export async function saveOnServer(page: Page, player: string, key: string): Promise<{ done: boolean; state: unknown; elapsedMs: number } | undefined> {
+  const r = await page.request.get(`/api/progress?player=${player}`);
+  const rows = (await r.json()) as { key: string; payload: { done: boolean; state: unknown; elapsedMs: number } }[];
+  return rows.find((x) => x.key === key)?.payload;
 }

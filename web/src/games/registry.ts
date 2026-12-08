@@ -21,5 +21,6 @@ export const registry: Record<string, GameEntry> = {
   sudoku: { logic: () => import('../../../games/sudoku/index'), component: () => import('./sudoku/Game.svelte') },
   mystery: { logic: () => import('../../../games/mystery/index'), component: () => import('./mystery/Game.svelte') },
   klondike: { logic: () => import('../../../games/klondike/index'), component: () => import('./klondike/Game.svelte') },
+  demo: { logic: () => import('../../../games/demo/index'), component: () => import('./demo/Game.svelte') },
   spider: { logic: () => import('../../../games/spider/index'), component: () => import('./spider/Game.svelte') },
 };

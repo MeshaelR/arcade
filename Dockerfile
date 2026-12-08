@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # --- build: web bundle + bundled server ------------------------------------
-FROM node:24.14.1-alpine AS build
+FROM node:24.14.1-alpine@sha256:8510330d3eb72c804231a834b1a8ebb55cb3796c3e4431297a24d246b8add4d5 AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -13,7 +13,7 @@ RUN npm run build \
  && npx bun build server/backup.ts --target bun --outfile out/backup.js
 
 # --- runtime: Bun only, no node_modules --------------------------------------
-FROM oven/bun:1.4.5-alpine
+FROM oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
 LABEL org.opencontainers.image.title="arcade" \
       org.opencontainers.image.description="Household puzzle PWA" \
       org.opencontainers.image.source="https://github.com/MeshaelR/arcade" \

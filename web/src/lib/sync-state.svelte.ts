@@ -7,4 +7,7 @@ export const syncState = $state({
   lastOkAt: null as string | null,
   lastError: null as string | null,
   persisted: null as boolean | null,
+  /** Saves and results the server refuses for good (kept on the device, never silently dropped). */
+  rejectedSaves: 0,
+  rejectedResults: 0,
 });

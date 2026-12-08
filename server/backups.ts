@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pruneProgress } from './db';
 
@@ -7,8 +7,17 @@ import { pruneProgress } from './db';
 export function backupTo(db: Database, out: string): void {
   const dir = dirname(out);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  rmSync(out, { force: true }); // VACUUM INTO refuses to overwrite
-  db.run('VACUUM INTO ?', [out]);
+  // Write beside the target and rename over it: a failed or interrupted VACUUM never costs the previous copy,
+  // and a volume-level backup never sees a truncated file under the final name.
+  const tmp = `${out}.tmp`;
+  rmSync(tmp, { force: true }); // VACUUM INTO refuses to overwrite
+  try {
+    db.run('VACUUM INTO ?', [tmp]);
+    renameSync(tmp, out);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
 }
 
 /** Rolling 7 files: <dir>/arcade-<weekday 0-6>.sqlite */

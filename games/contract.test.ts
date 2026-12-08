@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GAME_IDS, GAME_META, getMeta } from './meta';
+import { ALL_GAME_IDS, ALL_GAME_META, GAME_IDS, getMeta } from './meta';
 import type { GameLogic } from './core/types';
 
 const SEEDS = Array.from({ length: 50 }, (_, i) => (i * 7919 + 10000) % 90000 + 10000);
@@ -9,7 +9,7 @@ describe('meta', () => {
     expect(GAME_IDS).toEqual(['guess', 'wordsearch', 'alchemy', 'crossword', 'sudoku', 'mystery', 'klondike', 'spider']);
     expect(new Set(GAME_IDS).size).toBe(GAME_IDS.length);
   });
-  it.each(GAME_META.map((m) => [m.id, m] as const))('%s meta is well formed', (_id, m) => {
+  it.each(ALL_GAME_META.map((m) => [m.id, m] as const))('%s meta is well formed', (_id, m) => {
     expect(m.name.length).toBeGreaterThan(0);
     expect(m.icon.length).toBeGreaterThan(0);
     expect(m.variants.length).toBeGreaterThan(0);
@@ -23,7 +23,7 @@ describe('meta', () => {
   });
 });
 
-describe.each(GAME_IDS)('game contract: %s', (id) => {
+describe.each(ALL_GAME_IDS)('game contract: %s', (id) => {
   const load = async () => (await import(`./${id}/index.ts`)).default as GameLogic;
 
   it('logic agrees with meta', async () => {
@@ -46,6 +46,13 @@ describe.each(GAME_IDS)('game contract: %s', (id) => {
         expect(a).toEqual(b);
         const s = g.initialState(a);
         expect(JSON.parse(JSON.stringify(s))).toEqual(s);
+        // a state read back from a save (JSON) must still be usable, and a fresh one must stay small
+        const back = JSON.parse(JSON.stringify(s));
+        expect(() => g.isComplete(a, back)).not.toThrow();
+        expect(() => g.score(a, back)).not.toThrow();
+        expect(JSON.stringify(s).length).toBeLessThan(20_000);
+        if (g.validate) expect(g.validate(a, back)).toBe(true);
+        if (g.merge) expect(g.merge(a, s, back)).toEqual(s); // idempotent
         expect(typeof g.share(a, s, { mode: 'random', seed, variant: v.id, timeMs: 1234 })).toBe('string');
         expect(typeof g.isComplete(a, s)).toBe('boolean');
         const sc = g.score(a, s);

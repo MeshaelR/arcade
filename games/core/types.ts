@@ -38,12 +38,20 @@ export interface GameMeta {
   variants: Variant[];
   dailyVariant: string;
   blurb: string;
+  /**
+   * Fixture games (the shell's own test game) set this: Home and the board skip them, while the
+   * server still accepts their saves and results. Real games never set it.
+   */
+  hidden?: boolean;
 }
 
 export interface GameLogic<P = unknown, S = unknown> {
   id: string;
   name: string;
-  /** Bump when generate() output (or its data) changes for an existing seed. Saves and results carry it. */
+  /**
+   * Bump when generate() output (or its data) changes for an existing seed, AND whenever the shape of
+   * the state S changes: a saved state is reused only when its genVersion matches. Saves and results carry it.
+   */
   genVersion: number;
   /** 'sandbox' has no daily/random: one persistent save, seed 0. */
   kind: GameKind;
@@ -52,8 +60,24 @@ export interface GameLogic<P = unknown, S = unknown> {
   dailyVariant: string;
   /** Pure + deterministic: no Math.random, no Date, no DOM. */
   generate(seed: number, variant: string): P;
-  /** S must be JSON-serializable. */
+  /**
+   * S must be JSON-serializable and SMALL: it is written to IndexedDB and PUT to the server on every move.
+   * Keep it under about 50 KB even late in a long game (the pagehide flush skips bodies over 60 KB and the
+   * server refuses 64 KB for dated puzzles). Store undo history as a short capped list of compact moves,
+   * never as snapshots of the whole board.
+   */
   initialState(puzzle: P): S;
+  /**
+   * Optional. True when `state` (read from a save, so untrusted: older shape, other device) is something this
+   * code can render. When it returns false, or isComplete/score throw on it, the shell starts the puzzle over.
+   */
+  validate?(puzzle: P, state: unknown): state is S;
+  /**
+   * Optional, for sandbox games whose saves only grow (alchemy's discoveries). When two devices both changed
+   * a save, the shell stores merge(a, b) instead of letting the newer copy overwrite the other. Must be
+   * commutative, associative and idempotent (a set union is). Puzzle games leave it out: last write wins.
+   */
+  merge?(puzzle: P, a: S, b: S): S;
   isComplete(puzzle: P, state: S): boolean;
   /** Time is owned by the shell. */
   score(puzzle: P, state: S): Score;

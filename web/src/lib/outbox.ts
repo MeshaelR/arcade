@@ -1,19 +1,31 @@
-import { api, ApiError } from './api';
+import { api, isPermanentRejection, isUnknownPlayer } from './api';
 import type { KV, ProfileDb } from './idb';
+import { syncState } from './sync-state.svelte';
+import { toast } from './toast.svelte';
 import type { ResultOut } from './types';
 
-/** Completed results waiting for the server. Flushed on open / online / visibility. No Background Sync API. */
+type Stored = ResultOut & { rejected?: 1 };
+
+/**
+ * Completed results waiting for the server. Flushed on open / online / visibility. No Background Sync API.
+ * A result is only ever removed when the server ACCEPTED it (a duplicate counts as accepted: the first result
+ * already stands). Refusals are kept and flagged, never dropped silently.
+ */
 export class Outbox {
   private flushing: Promise<number> | null = null;
-  private kv = (): KV<ResultOut> => this.db.outbox as unknown as KV<ResultOut>;
+  private kv = (): KV<Stored> => this.db.outbox as unknown as KV<Stored>;
 
-  constructor(private db: ProfileDb) {}
+  constructor(
+    private db: ProfileDb,
+    /** The server does not know this profile: register it again under the same id, then retry. */
+    private recover?: () => Promise<boolean>,
+  ) {}
 
   async add(r: ResultOut): Promise<void> {
     await this.kv().put(r);
   }
   async pending(): Promise<ResultOut[]> {
-    return this.kv().all();
+    return (await this.kv().all()).filter((r) => !r.rejected);
   }
 
   /** Returns how many results the server accepted. Never throws. */
@@ -32,14 +44,16 @@ export class Outbox {
         try {
           accepted += await this.send(batch);
         } catch (e) {
-          if (e instanceof ApiError && e.status >= 400 && e.status < 500 && batch.length > 1) {
-            // one poisoned item must not block the rest: retry one by one, dropping the ones the server refuses
-            for (const one of batch) accepted += await this.send([one]).catch((e2) => {
-              if (e2 instanceof ApiError && e2.status >= 400 && e2.status < 500) return this.drop(one);
-              throw e2;
-            });
-          } else if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
-            await this.drop(batch[0]!);
+          if (isPermanentRejection(e) && batch.length > 1) {
+            // one poisoned item must not block the rest: retry one by one and flag the ones the server refuses
+            for (const one of batch) {
+              accepted += await this.send([one]).catch((e2) => {
+                if (isPermanentRejection(e2)) return this.reject(one);
+                throw e2;
+              });
+            }
+          } else if (isPermanentRejection(e)) {
+            await this.reject(batch[0]!);
           } else {
             throw e;
           }
@@ -48,17 +62,31 @@ export class Outbox {
     } catch {
       /* offline or server error: try again on the next trigger */
     }
+    await this.countRejected();
     return accepted;
   }
 
   private async send(batch: ResultOut[]): Promise<number> {
-    const res = await api.results(batch);
+    let res: { accepted: string[] };
+    try {
+      res = await api.results(batch);
+    } catch (e) {
+      if (!isUnknownPlayer(e) || !this.recover || !(await this.recover())) throw e;
+      res = await api.results(batch);
+    }
     for (const id of res.accepted) await this.kv().del(id);
     return res.accepted.length;
   }
-  private async drop(r: ResultOut): Promise<number> {
-    console.warn('result rejected by server, dropped', r.id);
-    await this.kv().del(r.id);
+
+  private async reject(r: ResultOut): Promise<number> {
+    console.warn('result rejected by server, kept on this device', r.id);
+    await this.kv().update(r.id, (cur) => (cur ? { ...cur, rejected: 1 } : undefined));
     return 0;
+  }
+
+  private async countRejected(): Promise<void> {
+    const n = (await this.kv().all()).filter((r) => r.rejected).length;
+    if (n > syncState.rejectedResults) toast(n === 1 ? '1 result could not be synced' : `${n} results could not be synced`);
+    syncState.rejectedResults = n;
   }
 }

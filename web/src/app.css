@@ -18,6 +18,8 @@
   /* feedback colours: correct / present / absent */
   --ok: #3a9d5d;
   --ok-ink: #ffffff;
+  /* --ok is a FILL colour; text that must read as "ok" uses --ok-text (4.5:1 on the surfaces) */
+  --ok-text: #23774a;
   --near: #e0a82e;
   --near-ink: #1c1c1c;
   --miss: #7b8587;
@@ -28,6 +30,8 @@
   --tap: 44px;
   --gap: 12px;
   --sat: env(safe-area-inset-top, 0px);
+  /* what headers pad with: 0 while the update bar (which pads with --sat itself) sits above them */
+  --sat-hdr: var(--sat);
   --sab: env(safe-area-inset-bottom, 0px);
   --sal: env(safe-area-inset-left, 0px);
   --sar: env(safe-area-inset-right, 0px);
@@ -49,7 +53,9 @@
   --ok: #3f9d63;
   --near: #c79a2c;
   --near-ink: #151515;
-  --miss: #4a5658;
+  --miss: #101918; /* eliminated keys recede in dark mode instead of outshining unused ones */
+  --miss-ink: #8a9a98;
+  --ok-text: #6fd197;
   color-scheme: dark;
 }
 
@@ -69,7 +75,9 @@
     --ok: #3f9d63;
     --near: #c79a2c;
     --near-ink: #151515;
-    --miss: #4a5658;
+    --miss: #101918;
+    --miss-ink: #8a9a98;
+    --ok-text: #6fd197;
     color-scheme: dark;
   }
 }
@@ -80,6 +88,19 @@
   --ok-ink: #ffffff;
   --near: #e8801a;
   --near-ink: #111111;
+  --ok-text: #1f5fb8;
+}
+:root[data-theme='dark'][data-palette='cb'] {
+  --ok-text: #7fb2ff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light'])[data-palette='cb'] {
+    --ok-text: #7fb2ff;
+  }
+}
+
+html.has-update-bar {
+  --sat-hdr: 0px;
 }
 
 *,

@@ -1,16 +1,20 @@
 import type { Database } from 'bun:sqlite';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
-import { GAME_META } from '../games/meta';
+import { incomingWins } from '../games/core/merge';
+import { ALL_GAME_META } from '../games/meta';
 import {
+  MAX_DATED_PROGRESS_BYTES,
+  MAX_DATED_SAVES_PER_PLAYER,
   MAX_PLAYERS,
   MAX_PROGRESS_BYTES,
+  MAX_RANDOM_RESULTS_PER_PLAYER,
   MAX_RESULTS_BATCH,
   MAX_RESULTS_BYTES,
   isDay,
-  isProgressKey,
   normalizeName,
   parseProgressBody,
+  parseProgressKey,
   parseResult,
 } from './validate';
 import type { ResultIn } from './validate';
@@ -53,8 +57,12 @@ export function addDays(day: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Consecutive solved days ending at `date`, or at the day before if `date` itself is not solved yet. */
-export function computeStreak(solvedDays: ReadonlySet<string>, date: string): number {
+/**
+ * Consecutive solved days ending at `date`, or at the day before if `date` itself is not played yet.
+ * A daily that was played and failed (`failedToday`) ends the streak at once.
+ */
+export function computeStreak(solvedDays: ReadonlySet<string>, date: string, failedToday = false): number {
+  if (failedToday) return 0;
   let d = solvedDays.has(date) ? date : addDays(date, -1);
   let n = 0;
   while (solvedDays.has(d)) {
@@ -88,6 +96,10 @@ interface SaveRow {
   updated_at: string;
   received_at: string;
 }
+const PAGE = 200;
+
+/** 409 + code: the client re-registers the profile (same id) and re-sends instead of dropping anything. */
+const unknownPlayer = (c: Context, prefix = '') => c.json({ error: `${prefix}unknown player`, code: 'unknown_player' }, 409);
 
 export function createApp(opts: AppOptions): Hono {
   const { db } = opts;
@@ -126,15 +138,18 @@ export function createApp(opts: AppOptions): Hono {
   app.post('/api/players', async (c) => {
     const body = await readJson(c, 1024);
     if (!body.ok) return body.res;
-    const raw = body.value;
-    const parsed = normalizeName(typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>).name : undefined);
+    const raw = (typeof body.value === 'object' && body.value !== null ? body.value : {}) as Record<string, unknown>;
+    const parsed = normalizeName(raw.name);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
     const { name, key } = parsed.value;
+    // Optional id: a device whose server lost its database re-registers its profile under the id it already holds.
+    if (raw.id !== undefined && (typeof raw.id !== 'string' || !/^[a-z0-9]{10}$/.test(raw.id))) return c.json({ error: 'bad id' }, 400);
     const existing = db.query<{ id: string; name: string }, [string]>('SELECT id, name FROM players WHERE name_key = ?').get(key);
     if (existing) return c.json(existing);
+    if (typeof raw.id === 'string' && hasPlayer(raw.id)) return c.json({ error: 'id taken' }, 409);
     const count = db.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM players').get()?.n ?? 0;
     if (count >= maxPlayers) return c.json({ error: `at most ${maxPlayers} players` }, 409);
-    const id = randomId();
+    const id = typeof raw.id === 'string' ? raw.id : randomId();
     try {
       db.run('INSERT INTO players(id, name, name_key, created_at) VALUES (?,?,?,?)', [id, name, key, new Date(now()).toISOString()]);
     } catch {
@@ -150,6 +165,8 @@ export function createApp(opts: AppOptions): Hono {
     `INSERT OR IGNORE INTO results(id, player, game, mode, variant, seed, gen_version, day, solved, time_ms, moves, hints, completed_at, received_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   );
+  const countRandom = db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM results WHERE player = ? AND mode = 'random'");
+  const trimRandom = db.query("DELETE FROM results WHERE rowid IN (SELECT rowid FROM results WHERE player = ? AND mode = 'random' ORDER BY rowid LIMIT ?)");
   app.post('/api/results', async (c) => {
     const body = await readJson(c, MAX_RESULTS_BYTES);
     if (!body.ok) return body.res;
@@ -158,15 +175,21 @@ export function createApp(opts: AppOptions): Hono {
     if (raw.length > MAX_RESULTS_BATCH) return c.json({ error: `at most ${MAX_RESULTS_BATCH} results per request` }, 400);
     const items: ResultIn[] = [];
     for (let i = 0; i < raw.length; i++) {
-      const p = parseResult(raw[i]);
+      const p = parseResult(raw[i], now());
       if (!p.ok) return c.json({ error: `result ${i}: ${p.error}` }, 400);
-      if (!hasPlayer(p.value.player)) return c.json({ error: `result ${i}: unknown player` }, 400);
+      if (!hasPlayer(p.value.player)) return unknownPlayer(c, `result ${i}: `);
       items.push(p.value);
     }
     const received = new Date(now()).toISOString();
     db.transaction(() => {
       for (const r of items) {
         insertResult.run(r.id, r.player, r.game, r.mode, r.variant, r.seed, r.genVersion, r.day, r.solved ? 1 : 0, r.timeMs, r.moves, r.hints, r.completedAt, received);
+      }
+      // Random results are capped per player: the oldest go first.
+      const players = new Set(items.map((r) => r.player));
+      for (const pl of players) {
+        const n = countRandom.get(pl)?.n ?? 0;
+        if (n > MAX_RANDOM_RESULTS_PER_PLAYER) trimRandom.run(pl, n - MAX_RANDOM_RESULTS_PER_PLAYER);
       }
     })();
     // Every well-formed item is "accepted": a duplicate means the first result already counts, so the client may drop it.
@@ -182,10 +205,10 @@ export function createApp(opts: AppOptions): Hono {
     const today = new Map<string, { solved: boolean; timeMs: number; moves: number; hints: number }>();
     for (const r of db
       .query<{ player: string; game: string; solved: number; time_ms: number; moves: number; hints: number }, [string]>(
-        "SELECT player, game, solved, time_ms, moves, hints FROM results WHERE mode = 'daily' AND day = ? ORDER BY completed_at DESC, id DESC",
+        // results_daily_once guarantees one row per player, game and day: the first received.
+        "SELECT player, game, solved, time_ms, moves, hints FROM results WHERE mode = 'daily' AND day = ?",
       )
       .all(date)) {
-      // ORDER DESC + overwrite => earliest completed row wins.
       today.set(`${r.player}|${r.game}`, { solved: r.solved === 1, timeMs: r.time_ms, moves: r.moves, hints: r.hints });
     }
 
@@ -203,31 +226,21 @@ export function createApp(opts: AppOptions): Hono {
 
     const inProgress = new Set<string>();
     for (const r of db
-      .query<{ player: string; key: string; payload_json: string }, [string]>('SELECT player, key, payload_json FROM progress WHERE key LIKE ?')
+      .query<{ player: string; key: string }, [string]>('SELECT player, key FROM progress WHERE done = 0 AND key LIKE ?')
       .all(`%:daily:${date}`)) {
-      try {
-        const p = JSON.parse(r.payload_json) as { done?: unknown };
-        if (p.done !== true) inProgress.add(`${r.player}|${r.key.split(':')[0]}`);
-      } catch {
-        /* ignore corrupt row */
-      }
+      inProgress.add(`${r.player}|${r.key.split(':')[0]}`);
     }
 
     const summaries = new Map<string, string>();
     for (const r of db
-      .query<{ player: string; key: string; payload_json: string }, []>("SELECT player, key, payload_json FROM progress WHERE key LIKE '%:sandbox'")
+      .query<{ player: string; key: string; summary: string }, []>("SELECT player, key, summary FROM progress WHERE key LIKE '%:sandbox' AND summary IS NOT NULL")
       .all()) {
-      try {
-        const p = JSON.parse(r.payload_json) as { summary?: unknown };
-        if (typeof p.summary === 'string') summaries.set(`${r.player}|${r.key.split(':')[0]}`, p.summary);
-      } catch {
-        /* ignore */
-      }
+      summaries.set(`${r.player}|${r.key.split(':')[0]}`, r.summary.slice(0, 40));
     }
 
     const out = players.map((pl) => {
       const games: Record<string, unknown> = {};
-      for (const g of GAME_META) {
+      for (const g of ALL_GAME_META) {
         const k = `${pl.id}|${g.id}`;
         if (g.kind === 'sandbox') {
           const summary = summaries.get(k);
@@ -237,7 +250,7 @@ export function createApp(opts: AppOptions): Hono {
           games[g.id] = {
             daily,
             inProgress: daily === null && inProgress.has(k),
-            streak: computeStreak(solvedDays.get(k) ?? new Set(), date),
+            streak: computeStreak(solvedDays.get(k) ?? new Set(), date, daily !== null && !daily.solved),
           };
         }
       }
@@ -249,37 +262,65 @@ export function createApp(opts: AppOptions): Hono {
   // ---- progress ----
   app.get('/api/progress', (c) => {
     const player = c.req.query('player') ?? '';
-    if (!/^[a-z0-9]{4,32}$/.test(player) || !hasPlayer(player)) return c.json({ error: 'unknown player' }, 400);
+    if (!/^[a-z0-9]{4,32}$/.test(player)) return c.json({ error: 'bad player' }, 400);
+    if (!hasPlayer(player)) return unknownPlayer(c);
     const since = c.req.query('since');
     if (since !== undefined && since !== '' && !/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(since)) return c.json({ error: 'bad since' }, 400);
-    const rows = since
-      ? db
-          .query<SaveRow, [string, string]>('SELECT key, payload_json, updated_at, received_at FROM progress WHERE player = ? AND received_at >= ? ORDER BY received_at')
-          .all(player, since)
-      : db.query<SaveRow, [string]>('SELECT key, payload_json, updated_at, received_at FROM progress WHERE player = ? ORDER BY received_at').all(player);
+    // Pages of PAGE rows, oldest first; the client repeats from the last receivedAt until a short page comes back.
+    const rows = db
+      .query<SaveRow, [string, string, number]>(
+        'SELECT key, payload_json, updated_at, received_at FROM progress WHERE player = ? AND received_at >= ? ORDER BY received_at, key LIMIT ?',
+      )
+      .all(player, since || '', PAGE);
     return c.json(rows.map(rowOut));
   });
 
   const selectSave = db.query<SaveRow, [string, string]>('SELECT key, payload_json, updated_at, received_at FROM progress WHERE player = ? AND key = ?');
+  const countDated = db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM progress WHERE player = ? AND key NOT LIKE '%:sandbox'");
+  const trimDated = db.query(
+    "DELETE FROM progress WHERE rowid IN (SELECT rowid FROM progress WHERE player = ? AND key NOT LIKE '%:sandbox' ORDER BY received_at, key LIMIT ?)",
+  );
   app.put('/api/progress/:key', async (c) => {
     const key = c.req.param('key');
-    if (!isProgressKey(key)) return c.json({ error: 'bad key' }, 400);
+    const pk = parseProgressKey(key);
+    if (!pk) return c.json({ error: 'bad key' }, 400);
     const body = await readJson(c, MAX_PROGRESS_BYTES);
     if (!body.ok) return body.res;
-    const p = parseProgressBody(body.value, now());
+    const p = parseProgressBody(body.value, pk, now());
     if (!p.ok) return c.json({ error: p.error }, 400);
     const { player, payload, updatedAt } = p.value;
-    if (!hasPlayer(player)) return c.json({ error: 'unknown player' }, 400);
-    const json = JSON.stringify(payload);
-    if (json.length > MAX_PROGRESS_BYTES) return c.json({ error: 'payload too large' }, 413);
+    if (!hasPlayer(player)) return unknownPlayer(c);
+    let json: string;
+    try {
+      json = JSON.stringify(payload);
+    } catch {
+      return c.json({ error: 'payload is not serialisable' }, 400);
+    }
+    if (json.length > (pk.kind === 'sandbox' ? MAX_PROGRESS_BYTES : MAX_DATED_PROGRESS_BYTES)) return c.json({ error: 'payload too large' }, 413);
     const winner = db.transaction(() => {
       const cur = selectSave.get(player, key);
-      if (cur && Date.parse(cur.updated_at) >= Date.parse(updatedAt)) return cur; // ties keep the stored row
+      if (cur) {
+        let cp: { done?: unknown; genVersion?: unknown; elapsedMs?: unknown } = {};
+        try {
+          cp = JSON.parse(cur.payload_json) as typeof cp;
+        } catch {
+          /* corrupt stored row: any valid incoming save replaces it */
+          cp = { genVersion: 0 };
+        }
+        const stored = { updatedAt: cur.updated_at, done: cp.done === true, genVersion: Number(cp.genVersion) || 0, elapsedMs: Number(cp.elapsedMs) || 0 };
+        const incoming = { updatedAt, done: payload.done, genVersion: payload.genVersion, elapsedMs: payload.elapsedMs };
+        if (!incomingWins(stored, incoming)) return cur;
+      } else if (pk.kind !== 'sandbox') {
+        // A new dated save: keep each player's dated rows bounded, oldest touched first.
+        const n = countDated.get(player)?.n ?? 0;
+        if (n >= MAX_DATED_SAVES_PER_PLAYER) trimDated.run(player, n - MAX_DATED_SAVES_PER_PLAYER + 1);
+      }
       const received = new Date(now()).toISOString();
       db.run(
-        `INSERT INTO progress(player, key, payload_json, updated_at, received_at) VALUES (?,?,?,?,?)
-         ON CONFLICT(player, key) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at, received_at = excluded.received_at`,
-        [player, key, json, updatedAt, received],
+        `INSERT INTO progress(player, key, payload_json, updated_at, received_at, done, summary) VALUES (?,?,?,?,?,?,?)
+         ON CONFLICT(player, key) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at, received_at = excluded.received_at,
+           done = excluded.done, summary = excluded.summary`,
+        [player, key, json, updatedAt, received, payload.done ? 1 : 0, payload.summary ?? null],
       );
       return { key, payload_json: json, updated_at: updatedAt, received_at: received } satisfies SaveRow;
     })();

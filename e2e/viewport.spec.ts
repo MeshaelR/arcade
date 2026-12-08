@@ -32,7 +32,7 @@ test('home: no horizontal scroll, every tile visible with 44px targets', async (
 test('game shell: fits the viewport with header and play area', async ({ page }) => {
   const { width, height } = page.viewportSize()!;
   await createProfile(page, uniqueName('Vs'));
-  await page.goto('/play/guess?seed=12345');
+  await page.goto('/play/demo?seed=12345&v=a');
   await expect(page.getByTestId('stub-finish')).toBeVisible();
   await noHorizontalScroll(page);
   const shell = (await page.getByTestId('game-shell').boundingBox())!;
@@ -41,6 +41,8 @@ test('game shell: fits the viewport with header and play area', async ({ page })
   const fin = (await page.getByTestId('stub-finish').boundingBox())!;
   expect(fin.y + fin.height).toBeLessThanOrEqual(height);
   expect(fin.height).toBeGreaterThanOrEqual(44);
+  // the bar under the header (variant picker, copy link) keeps 44 px targets
+  for (const id of ['variant-select', 'copy-link']) expect((await page.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
   // the completion sheet fits too
   await page.getByTestId('stub-finish').click();
   const sheet = (await page.getByTestId('done-sheet').boundingBox())!;

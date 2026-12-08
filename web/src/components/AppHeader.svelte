@@ -17,7 +17,7 @@
     align-items: center;
     gap: 4px;
     min-height: 56px;
-    padding: calc(4px + var(--sat)) 12px 4px 16px;
+    padding: calc(4px + var(--sat-hdr)) 12px 4px 16px;
   }
   h1 {
     flex: 1;

@@ -8,6 +8,12 @@ export interface KV<T> {
   put(value: T): Promise<void>;
   del(key: string): Promise<void>;
   all(): Promise<T[]>;
+  /**
+   * Atomic read-modify-write in ONE transaction. `fn` must be synchronous: return the row to store, or
+   * undefined to leave it alone. This is how a save is adopted or marked clean without clobbering a move
+   * that landed in between.
+   */
+  update(key: string, fn: (cur: T | undefined) => T | undefined): Promise<void>;
 }
 
 export interface ProfileDb {
@@ -37,6 +43,24 @@ function idbKV<T>(db: IDBDatabase, store: string): KV<T> {
     put: async (v) => void (await req(tx('readwrite').put(v))),
     del: async (key) => void (await req(tx('readwrite').delete(key))),
     all: () => req(tx('readonly').getAll()) as Promise<T[]>,
+    update: (key, fn) =>
+      new Promise<void>((res, rej) => {
+        const t = db.transaction(store, 'readwrite');
+        const os = t.objectStore(store);
+        const g = os.get(key);
+        g.onsuccess = () => {
+          try {
+            const next = fn(g.result as T | undefined);
+            if (next !== undefined) os.put(next);
+          } catch (e) {
+            t.abort();
+            rej(e);
+          }
+        };
+        t.oncomplete = () => res();
+        t.onerror = () => rej(t.error);
+        t.onabort = () => rej(t.error ?? new Error('aborted'));
+      }),
   };
 }
 
@@ -48,6 +72,10 @@ function memKV<T>(keyPath: string): KV<T> {
     put: async (v) => void m.set(k(v), structuredClone(v)),
     del: async (key) => void m.delete(key),
     all: async () => [...m.values()],
+    update: async (key, fn) => {
+      const next = fn(m.get(key));
+      if (next !== undefined) m.set(k(next), structuredClone(next));
+    },
   };
 }
 

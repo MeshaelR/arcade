@@ -5,6 +5,7 @@
   import { settings, updateSettings } from '../lib/settings.svelte';
   import { syncState } from '../lib/sync-state.svelte';
   import { toast } from '../lib/toast.svelte';
+  import { ui } from '../lib/ui.svelte';
 
   async function syncNow() {
     await refreshAll(true);
@@ -38,7 +39,15 @@
       {syncState.online ? 'Online' : 'Offline'} · {syncState.lastOkAt ? `last sync ${new Date(syncState.lastOkAt).toLocaleTimeString()}` : 'not synced yet'}
       {#if syncState.persisted === false}· storage may be cleared by the browser{/if}
     </p>
+    {#if syncState.rejectedSaves + syncState.rejectedResults > 0}
+      <p class="warn" data-testid="rejected-note">
+        {syncState.rejectedSaves + syncState.rejectedResults} item(s) could not be synced: the server refused them. They stay on this device.
+      </p>
+    {/if}
     <button type="button" class="btn" onclick={syncNow} disabled={syncState.syncing}>{syncState.syncing ? 'Syncing…' : 'Sync now'}</button>
+    {#if ui.needRefresh}
+      <button type="button" class="btn primary" onclick={() => ui.applyUpdate?.()} data-testid="update-now">Update the app now</button>
+    {/if}
   </section>
 
   <section>
@@ -92,6 +101,9 @@
   }
   .muted {
     color: var(--muted);
+  }
+  .warn {
+    color: var(--danger);
   }
   .small {
     font-size: 0.85rem;

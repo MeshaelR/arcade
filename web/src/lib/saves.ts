@@ -1,6 +1,10 @@
-import { api, ApiError } from './api';
-import type { ProfileDb } from './idb';
+import { incomingWins } from '../../../games/core/merge';
+import { api, isPermanentRejection, isUnknownPlayer } from './api';
+import type { KV, ProfileDb } from './idb';
+import { mergePayloads } from './merge';
+import type { StateMerger } from './merge';
 import { syncState } from './sync-state.svelte';
+import { toast } from './toast.svelte';
 import type { SaveKey, SavePayload } from './types';
 
 const PRUNE_MS = 30 * 86_400_000;
@@ -12,21 +16,32 @@ interface Rec {
   key: SaveKey;
   payload: SavePayload;
   dirty: 0 | 1;
+  /** The server refuses this exact payload for good. Kept, not retried; the next move writes a fresh row. */
+  rejected?: 1;
+}
+
+export interface SaveHooks {
+  mergeFor?: (key: SaveKey, payload: SavePayload) => Promise<StateMerger | undefined>;
+  /** The server does not know this profile (database restored from an older backup): register it again under the same id. */
+  recover?: () => Promise<boolean>;
 }
 
 /**
  * Local-first saves for ONE profile. Every put() hits IndexedDB immediately (dirty=1) and schedules a
- * debounced PUT to the server. sync() = pull changes, merge last-write-wins by updatedAt, push dirty rows.
+ * debounced PUT to the server. sync() = pull changes, merge (last write wins, a finished save is sticky,
+ * a game's own merge when it has one), push dirty rows. IndexedDB read-modify-writes are single
+ * transactions, so a move can never be overwritten by a sync that read an older copy.
  */
 export class SaveStore {
   private pending = new Map<SaveKey, SavePayload>(); // dirty rows, mirrored in memory for the synchronous pagehide flush
   private timer: ReturnType<typeof setTimeout> | undefined;
   private chain: Promise<unknown> = Promise.resolve();
-  private recs = (): import('./idb').KV<Rec> => this.db.saves as unknown as import('./idb').KV<Rec>;
+  private recs = (): KV<Rec> => this.db.saves as unknown as KV<Rec>;
 
   constructor(
     readonly playerId: string,
     private db: ProfileDb,
+    private hooks: SaveHooks = {},
   ) {}
 
   async get(key: SaveKey): Promise<SavePayload | undefined> {
@@ -86,6 +101,26 @@ export class SaveStore {
     for (const [key, payload] of this.pending) api.putKeepalive(this.playerId, key, payload, payload.updatedAt);
   }
 
+  /** After the profile was re-registered on a server that had lost it: everything local is news to the server. */
+  async markAllDirty(): Promise<void> {
+    await this.db.meta.del('cursor');
+    for (const r of await this.recs().all()) {
+      await this.recs().update(r.key, (cur) => (cur ? { key: cur.key, payload: cur.payload, dirty: 1 } : undefined));
+    }
+  }
+
+  private async withRecovery<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e) {
+      if (isUnknownPlayer(e) && this.hooks.recover && (await this.hooks.recover())) {
+        await this.markAllDirty();
+        return await fn();
+      }
+      throw e;
+    }
+  }
+
   private async prune(): Promise<void> {
     const cutoff = Date.now() - PRUNE_MS;
     for (const r of await this.recs().all()) {
@@ -96,9 +131,14 @@ export class SaveStore {
     }
   }
 
+  private forget(key: SaveKey, upTo: string): void {
+    const p = this.pending.get(key);
+    if (p && ts(p.updatedAt) <= ts(upTo)) this.pending.delete(key);
+  }
+
   private async pull(): Promise<void> {
     const since = (await this.db.meta.get('cursor'))?.v;
-    const rows = await api.pull(this.playerId, since);
+    const rows = await this.withRecovery(() => api.pull(this.playerId, since));
     let cursor = since;
     let changed = false;
     const cutoff = Date.now() - PRUNE_MS;
@@ -106,11 +146,21 @@ export class SaveStore {
       const p = row.payload;
       if (!p || typeof p !== 'object' || typeof row.updatedAt !== 'string') continue;
       if (!isSandbox(row.key) && ts(row.updatedAt) < cutoff) continue;
-      const local = await this.recs().get(row.key);
-      if (!local || ts(row.updatedAt) > ts(local.payload.updatedAt)) {
-        await this.recs().put({ key: row.key, payload: { ...p, updatedAt: row.updatedAt }, dirty: 0 });
-        this.pending.delete(row.key);
+      const remote: SavePayload = { ...p, updatedAt: row.updatedAt };
+      const merger = await this.mergerIfDirty(row.key, remote);
+      let adopted = undefined as SavePayload | undefined;
+      await this.recs().update(row.key, (cur) => {
+        if (!cur) return (adopted = remote), { key: row.key, payload: remote, dirty: 0 };
+        if (cur.dirty === 1 && merger && remote.updatedAt !== cur.payload.updatedAt) {
+          adopted = mergePayloads(cur.payload, remote, merger);
+          return { key: row.key, payload: adopted, dirty: 1 };
+        }
+        if (incomingWins(cur.payload, remote)) return (adopted = remote), { key: row.key, payload: remote, dirty: 0 };
+        return undefined;
+      });
+      if (adopted) {
         changed = true;
+        this.forget(row.key, adopted.updatedAt);
       }
       if (!cursor || row.receivedAt > cursor) cursor = row.receivedAt;
     }
@@ -118,33 +168,53 @@ export class SaveStore {
     if (changed) syncState.version++;
   }
 
+  /** Only games with their own merge() need the logic loaded, and only when a local edit is waiting. */
+  private async mergerIfDirty(key: SaveKey, remote: SavePayload): Promise<StateMerger | undefined> {
+    if (!this.hooks.mergeFor) return undefined;
+    const local = await this.recs().get(key);
+    if (!local || local.dirty !== 1 || local.payload.updatedAt === remote.updatedAt) return undefined;
+    return this.hooks.mergeFor(key, local.payload);
+  }
+
+  private async countRejected(): Promise<void> {
+    const n = (await this.recs().all()).filter((r) => r.rejected).length;
+    if (n > syncState.rejectedSaves) toast(n === 1 ? '1 save could not be synced' : `${n} saves could not be synced`);
+    syncState.rejectedSaves = n;
+  }
+
   private async pushDirty(): Promise<void> {
-    const dirty = (await this.recs().all()).filter((r) => r.dirty === 1);
+    const dirty = (await this.recs().all()).filter((r) => r.dirty === 1 && !r.rejected);
     for (const rec of dirty) {
       try {
-        const win = await api.put(this.playerId, rec.key, rec.payload, rec.payload.updatedAt);
-        const cur = await this.recs().get(rec.key);
-        const unchanged = !cur || cur.payload.updatedAt === rec.payload.updatedAt;
-        if (ts(win.updatedAt) > ts(rec.payload.updatedAt) && unchanged) {
-          // the server holds a newer version (another device): adopt it
-          await this.recs().put({ key: rec.key, payload: { ...win.payload, updatedAt: win.updatedAt }, dirty: 0 });
-          this.pending.delete(rec.key);
+        const sent = rec.payload;
+        const win = await this.withRecovery(() => api.put(this.playerId, rec.key, sent, sent.updatedAt));
+        const remote: SavePayload = { ...win.payload, updatedAt: win.updatedAt };
+        const merger = win.updatedAt !== sent.updatedAt ? await this.hooks.mergeFor?.(rec.key, sent) : undefined;
+        let adopted = false as boolean;
+        await this.recs().update(rec.key, (cur) => {
+          if (!cur || cur.payload.updatedAt !== sent.updatedAt) return undefined; // a newer move landed meanwhile: stays dirty
+          if (win.updatedAt === sent.updatedAt) return { key: cur.key, payload: cur.payload, dirty: 0 };
+          // the server holds a different version (another device, or a finished save): adopt it, or merge when the game can
+          adopted = true;
+          if (merger) return { key: cur.key, payload: mergePayloads(cur.payload, remote, merger), dirty: 1 };
+          return { key: cur.key, payload: remote, dirty: 0 };
+        });
+        this.forget(rec.key, sent.updatedAt);
+        if (adopted) {
           syncState.version++;
-        } else if (cur && unchanged) {
-          await this.recs().put({ ...cur, dirty: 0 });
-          if (this.pending.get(rec.key)?.updatedAt === rec.payload.updatedAt) this.pending.delete(rec.key);
+          if (merger) this.schedulePush();
         }
       } catch (e) {
-        if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
-          // the server will never take this row (bad key / too large): stop retrying it
-          console.warn('save rejected by server', rec.key, e.message);
-          const cur = await this.recs().get(rec.key);
-          if (cur && cur.payload.updatedAt === rec.payload.updatedAt) await this.recs().put({ ...cur, dirty: 0 });
+        if (isPermanentRejection(e)) {
+          // The server will not take this payload (too large, bad shape). Keep it on the device, stop retrying it, say so.
+          console.warn('save rejected by server', rec.key, e instanceof Error ? e.message : e);
+          await this.recs().update(rec.key, (cur) => (cur && cur.payload.updatedAt === rec.payload.updatedAt ? { ...cur, rejected: 1 } : undefined));
           this.pending.delete(rec.key);
           continue;
         }
-        throw e; // offline or 5xx: keep dirty, retry on the next trigger
+        throw e; // offline, 5xx, or a profile the server could not be taught again: keep dirty, retry on the next trigger
       }
     }
+    await this.countRejected();
   }
 }

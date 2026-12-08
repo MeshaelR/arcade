@@ -12,11 +12,16 @@ import { meta as sudoku } from './sudoku/meta';
 import { meta as mystery } from './mystery/meta';
 import { meta as klondike } from './klondike/meta';
 import { meta as spider } from './spider/meta';
+import { meta as demo } from './demo/meta';
 
-export const GAME_META: readonly GameMeta[] = [guess, wordsearch, alchemy, crossword, sudoku, mystery, klondike, spider];
+/** Everything the server validates against, fixture games included. */
+export const ALL_GAME_META: readonly GameMeta[] = [guess, wordsearch, alchemy, crossword, sudoku, mystery, klondike, spider, demo];
+export const ALL_GAME_IDS: readonly string[] = ALL_GAME_META.map((m) => m.id);
+/** The games people see: Home tiles skip `hidden` fixtures. */
+export const GAME_META: readonly GameMeta[] = ALL_GAME_META.filter((m) => !m.hidden);
 export const GAME_IDS: readonly string[] = GAME_META.map((m) => m.id);
 
-const byId = new Map(GAME_META.map((m) => [m.id, m]));
+const byId = new Map(ALL_GAME_META.map((m) => [m.id, m]));
 export function getMeta(id: string): GameMeta | undefined {
   return byId.get(id);
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { registerSW } from 'virtual:pwa-register';
+  import { currentRoute } from '../lib/router.svelte';
   import { toast } from '../lib/toast.svelte';
   import { ui } from '../lib/ui.svelte';
 
@@ -8,6 +9,7 @@
   let hidden = $state(false);
 
   onMount(() => {
+    ui.applyUpdate = () => void updateSW?.(true);
     updateSW = registerSW({
       immediate: true,
       onNeedRefresh() {
@@ -24,9 +26,20 @@
       },
     });
   });
+
+  // "Later" hides the bar for now; it comes back each time the player lands on Home (never on a puzzle).
+  $effect(() => {
+    if (currentRoute().name === 'home') hidden = false;
+  });
+  const visible = $derived(ui.needRefresh && !hidden);
+  // The bar pads for the notch itself, so the header below it must not (see --sat-hdr).
+  $effect(() => {
+    document.documentElement.classList.toggle('has-update-bar', visible);
+    return () => document.documentElement.classList.remove('has-update-bar');
+  });
 </script>
 
-{#if ui.needRefresh && !hidden}
+{#if visible}
   <div class="bar" role="status" data-testid="update-prompt">
     <span>Update ready</span>
     <button type="button" class="go" onclick={() => updateSW?.(true)}>Update</button>
