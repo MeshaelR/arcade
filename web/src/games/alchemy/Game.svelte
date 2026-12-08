@@ -47,7 +47,17 @@
     }, ms);
     timers.add(t);
   }
-  onDestroy(() => timers.forEach(clearTimeout));
+  onDestroy(() => {
+    timers.forEach(clearTimeout);
+    clearTimeout(cardTimer);
+    clearTimeout(shakeTimer);
+  });
+
+  /** One card at a time: a new discovery replaces it and restarts the clock. cardSeq never resets, so a stale timer can't match. */
+  let cardSeq = 0;
+  let cardTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The failed pair stays in the tray while it shakes; the next tap ends the shake early. */
+  let shakeTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** Smooth scrolling unless the player asked for less motion. */
   const behavior = (): ScrollBehavior => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
@@ -60,9 +70,16 @@
     busy = false;
   }
 
+  function endShake(): void {
+    clearTimeout(shakeTimer);
+    shaking = false;
+    clearTray();
+  }
+
   function pick(i: number): void {
     if (ctx.done || busy) return;
-    card = null;
+    if (shaking) endShake(); // the failed pair is still showing: this tap starts the next pair
+    dismissCard();
     if (slotA === null) slotA = i;
     else if (slotB === null) slotB = i;
     else return;
@@ -73,8 +90,14 @@
     }
   }
 
+  function dismissCard(): void {
+    clearTimeout(cardTimer);
+    card = null;
+  }
+
   function clearSlot(which: 'a' | 'b'): void {
     if (busy) return;
+    if (shaking) return endShake();
     if (which === 'a') slotA = null;
     else slotB = null;
     ctx.haptic('tap');
@@ -84,10 +107,9 @@
     status = text;
     shaking = true;
     ctx.haptic('err');
-    later(() => {
-      shaking = false;
-      clearTray();
-    }, 420);
+    busy = false; // input is never locked while the shake plays
+    clearTimeout(shakeTimer);
+    shakeTimer = setTimeout(endShake, 420);
   }
 
   function run(): void {
@@ -101,11 +123,9 @@
       case 'new': {
         const r = ELEMENTS[outcome.recipe.result]!;
         status = `${pair} → ${r.emoji} ${r.name}`;
-        card = { recipe: outcome.recipe, count: next.found.length, key: (card?.key ?? 0) + 1 };
-        const key = card.key;
-        later(() => {
-          if (card?.key === key) card = null;
-        }, 4200);
+        card = { recipe: outcome.recipe, count: next.found.length, key: ++cardSeq };
+        clearTimeout(cardTimer);
+        cardTimer = setTimeout(dismissCard, 4200);
         fresh = outcome.recipe.result;
         query = '';
         if (sort === 'recent') scroller?.scrollTo({ top: 0, behavior: behavior() });
@@ -164,9 +184,12 @@
         pick(first);
         query = '';
       }
-    } else if (e.key === 'Escape' && query) {
-      e.stopPropagation();
-      query = '';
+    } else if (e.key === 'Escape') {
+      // the focus is in this box after type-and-Enter, so the window handler never sees the key
+      if (query) {
+        e.stopPropagation();
+        query = '';
+      } else if (!busy) endShake();
     }
   }
 
@@ -241,7 +264,13 @@
               data-el={i}
               data-testid={`el-${e.id}`}
               aria-label={dim.has(i) ? `${e.name}, nothing new left to make` : e.name}
-              onclick={() => pick(i)}
+              onclick={() => {
+                pick(i);
+                if (query) {
+                  query = ''; // the next element is found by searching again, not by clearing first
+                  searchEl?.focus();
+                }
+              }}
             >
               <span class="emo" aria-hidden="true">{e.emoji}</span>
               <span class="nm">{e.name}</span>
@@ -479,6 +508,16 @@
   .emo {
     font-size: 1.75rem;
     line-height: 1.15;
+    filter: var(--emo-edge, none);
+  }
+  /* Dark emoji (paw prints, the cave hole, coal) vanish on the dark cells: give every emoji a light edge there. */
+  :global(:root[data-theme='dark']) .alch {
+    --emo-edge: drop-shadow(0 0 1.5px rgb(255 255 255 / 0.6));
+  }
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not([data-theme='light'])) .alch {
+      --emo-edge: drop-shadow(0 0 1.5px rgb(255 255 255 / 0.6));
+    }
   }
   .nm {
     max-width: 100%;
@@ -494,7 +533,7 @@
     opacity: 0.55;
   }
   .cell.dim .emo {
-    filter: grayscale(0.6);
+    filter: grayscale(0.6) var(--emo-edge, none);
   }
   .cell.sel {
     opacity: 1;
@@ -529,6 +568,7 @@
       cardout 0.4s ease-in 3.7s forwards;
   }
   .card .big {
+    filter: var(--emo-edge, none);
     font-size: 3rem;
     line-height: 1;
     animation: bounce 0.6s ease-out 0.1s;

@@ -10,11 +10,11 @@ const el = (page: Page, i: number) => page.getByTestId(`el-${id(i)}`);
 const count = (page: Page) => page.getByTestId('progress');
 
 /** The solution, derived from the game logic: the scripted player's sequence of pairs that each make something new. */
-function solution(): { a: number; b: number }[] {
-  const moves: { a: number; b: number }[] = [];
+function solution(): { a: number; b: number; result: number }[] {
+  const moves: { a: number; b: number; result: number }[] = [];
   let s: AlchemyState = initialState();
   for (let r = nextMove(s); r; r = nextMove(s)) {
-    moves.push({ a: r.a, b: r.b });
+    moves.push({ a: r.a, b: r.b, result: r.result });
     s = combine(s, r.a, r.b).state;
   }
   return moves;
@@ -175,4 +175,48 @@ test('layout: tray pinned low and visible, 4 columns, 44 px targets, light and d
     }
   }
   void info;
+});
+
+test('chained discoveries keep their card, input is never dropped after a failure, search clears on tap, Escape clears the tray', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await createProfile(page, uniqueName('Alu'));
+  await page.goto('/play/alchemy');
+  await expect(count(page)).toHaveText(/^4\/120/);
+  const [m0, m1] = solution();
+
+  // two discoveries about 3 s apart: the second card must still be up 2 s after it opened (it used to vanish after 0.3 s)
+  await play(page, m0!.a, m0!.b, 5);
+  await page.waitForTimeout(3000);
+  await play(page, m1!.a, m1!.b, 6);
+  await page.waitForTimeout(2000);
+  await expect(page.getByTestId('discovery-card')).toBeVisible();
+  await expect(page.getByTestId('discovery-name')).toHaveText(ELEMENTS[m1!.result]!.name);
+
+  // the first tap of the next pair lands while the failed pair is still shaking
+  await el(page, 3).click(); // Air
+  await el(page, 1).click(); // Water: nothing happens
+  await expect(page.getByTestId('feedback')).toContainText('nothing happens');
+  await el(page, 2).click(); // Fire, straight away
+  await expect(page.getByTestId('slot-a')).toContainText('Fire');
+  await expect(page.getByTestId('slot-b')).not.toContainText('Air');
+  await page.waitForTimeout(600); // the old shake timer must not clear the new tap
+  await expect(page.getByTestId('slot-a')).toContainText('Fire');
+  await page.getByTestId('slot-a').click();
+
+  // a search is cleared by tapping a result, and the box keeps focus for the next one
+  const search = page.getByTestId('search');
+  await search.fill('wa');
+  await el(page, 1).click();
+  await expect(page.getByTestId('slot-a')).toContainText('Water');
+  await expect(search).toHaveValue('');
+  await expect(search).toBeFocused();
+
+  // keyboard flow: Escape in the search box empties the tray
+  await page.getByTestId('slot-a').click();
+  await search.fill('fir');
+  await search.press('Enter');
+  await expect(page.getByTestId('slot-a')).toContainText('Fire');
+  await search.press('Escape');
+  await expect(page.getByTestId('slot-a')).not.toContainText('Fire');
 });

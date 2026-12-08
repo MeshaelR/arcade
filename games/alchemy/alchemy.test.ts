@@ -52,6 +52,12 @@ describe('the element table (validator)', () => {
     }
   });
 
+  it('gives Sugar a second, guessable recipe and no bare coloured shapes as emoji', () => {
+    const sugar = ids.indexOf('sugar');
+    expect(RECIPES.filter((r) => r.result === sugar).length).toBeGreaterThanOrEqual(2);
+    for (const e of ELEMENTS) expect(e.emoji, e.id).not.toMatch(/^[🟠-🟫]$/u);
+  });
+
   it('keeps every why line at 60 characters or fewer', () => {
     for (const r of RECIPES) {
       expect(r.why.length).toBeGreaterThan(0);
@@ -327,8 +333,8 @@ describe('generate / state', () => {
     for (const seed of [0, 48213, 99999]) {
       expect(alchemy.generate(seed, 'sandbox')).toMatchInlineSnapshot(`
         {
-          "digest": 3733598078,
-          "recipes": 216,
+          "digest": 1395192384,
+          "recipes": 217,
           "total": 120,
         }
       `);
