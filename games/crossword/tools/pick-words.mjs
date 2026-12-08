@@ -1,9 +1,9 @@
 // Picks the crossword word list from data-src/common-3-5.txt.
-// Usage: node games/crossword/tools/pick-words.mjs   (writes games/crossword/words.txt and clues/todo-NN.txt)
+// Usage: node games/crossword/tools/pick-words.mjs   (writes games/crossword/words.txt)
 // Rules: drop names, interjections, abbreviations, crosswordese (tools/exclude.txt),
 // drop inflections whose stem is a word (plural/-ed/-ing) unless kept by rule or tools/keep.txt,
 // then take the most frequent survivors up to the per-length quota.
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -48,13 +48,7 @@ for (const [w, rank] of common) {
 }
 const all = [...picked[3], ...picked[4], ...picked[5]].sort();
 writeFileSync(root + 'games/crossword/words.txt', all.join('\n') + '\n');
-mkdirSync(root + 'games/crossword/clues', { recursive: true });
-const per = Math.ceil(all.length / 12);
-// interleave so each batch has a mix of lengths and letters: batch = index mod 12 would scatter; use contiguous blocks of the sorted list instead
-for (let b = 0; b < 12; b++) {
-  const chunk = all.slice(b * per, (b + 1) * per);
-  writeFileSync(root + `games/crossword/clues/todo-${String(b + 1).padStart(2, '0')}.txt`, chunk.join('\n') + '\n');
-}
-console.log(`words.txt: ${all.length} (3:${picked[3].length} 4:${picked[4].length} 5:${picked[5].length}); batch size ${per}`);
+
+console.log(`words.txt: ${all.length} (3:${picked[3].length} 4:${picked[4].length} 5:${picked[5].length})`);
 if (process.argv.includes('--dropped')) console.log(droppedInfl.join(' '));
 if (process.argv.includes('--show')) for (const n of [3, 4, 5]) console.log(`\n== ${n}\n` + picked[n].join(' '));

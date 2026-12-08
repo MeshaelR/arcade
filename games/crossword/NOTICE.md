@@ -10,3 +10,10 @@
 
 The picking rules and hand exclusions are in `tools/pick-words.mjs`, `tools/exclude.txt` and `tools/keep.txt`.
 Clues (added later) are written for this project.
+
+## Clues
+
+`clues.json` (2,988 words, two clues each: plain and trickier) was written for this project in 2026 by Claude
+(Anthropic) from the word list, then edited by hand for ambiguity and tone. The clues are original wording, with no text
+taken from any published crossword or dictionary. They are released with the rest of the project. The fill list is
+exactly the keys of `clues.json`.
