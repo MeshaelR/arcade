@@ -7,9 +7,9 @@ export const meta: GameMeta = {
   icon: '🃏',
   kind: 'puzzle',
   variants: [
-    { id: 'draw1', label: 'Draw-1' },
-    { id: 'draw3', label: 'Draw-3' },
+    { id: 'draw1', label: 'Draw 1' },
+    { id: 'draw3', label: 'Draw 3' },
   ],
   dailyVariant: 'draw1',
-  blurb: 'Classic solitaire.',
+  blurb: 'Classic solitaire: build the four suits up from ace to king. Every deal here can be won. Tap a card to move it; tap it again for its other spot. Drag for full control.',
 };

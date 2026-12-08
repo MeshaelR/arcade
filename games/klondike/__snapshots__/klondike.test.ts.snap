@@ -1,0 +1,131 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`deals and generate() > genVersion 1 snapshot: three seeds per variant 1`] = `
+[
+  {
+    "col0": [
+      43,
+    ],
+    "col6": [
+      40,
+      50,
+      14,
+      2,
+      51,
+      22,
+      37,
+    ],
+    "deal": 3452,
+    "stockTop": [
+      23,
+      10,
+      46,
+    ],
+  },
+  {
+    "col0": [
+      36,
+    ],
+    "col6": [
+      12,
+      38,
+      14,
+      28,
+      35,
+      40,
+      6,
+    ],
+    "deal": 3701,
+    "stockTop": [
+      9,
+      46,
+      18,
+    ],
+  },
+  {
+    "col0": [
+      22,
+    ],
+    "col6": [
+      34,
+      42,
+      51,
+      23,
+      48,
+      21,
+      24,
+    ],
+    "deal": 3894,
+    "stockTop": [
+      33,
+      18,
+      3,
+    ],
+  },
+]
+`;
+
+exports[`deals and generate() > genVersion 1 snapshot: three seeds per variant 2`] = `
+[
+  {
+    "col0": [
+      18,
+    ],
+    "col6": [
+      42,
+      22,
+      34,
+      50,
+      13,
+      27,
+      51,
+    ],
+    "deal": 2887,
+    "stockTop": [
+      12,
+      31,
+      28,
+    ],
+  },
+  {
+    "col0": [
+      41,
+    ],
+    "col6": [
+      30,
+      10,
+      23,
+      19,
+      40,
+      15,
+      20,
+    ],
+    "deal": 3489,
+    "stockTop": [
+      46,
+      7,
+      18,
+    ],
+  },
+  {
+    "col0": [
+      13,
+    ],
+    "col6": [
+      44,
+      29,
+      16,
+      4,
+      38,
+      48,
+      34,
+    ],
+    "deal": 4445,
+    "stockTop": [
+      17,
+      3,
+      37,
+    ],
+  },
+]
+`;
