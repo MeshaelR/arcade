@@ -1,0 +1,2 @@
+# Words that look like inflections to pick-words.mjs but are ordinary words (or very common forms).
+thing need feed seed deed reed breed greed tweed shed tired bored aged armed

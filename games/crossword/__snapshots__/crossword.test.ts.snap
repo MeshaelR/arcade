@@ -1,0 +1,75 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`generation > pins three seeds to genVersion 2 1`] = `
+[
+  {
+    "entries": [
+      "1A how: Interrogative that asks about manner",
+      "4A glove: Boxer's hand covering",
+      "6A raven: Poe's black bird",
+      "7A avert: Turn away",
+      "8A bar: Chocolate slab, or a place to get a drink",
+      "1D hover: Float in the air",
+      "2D over: Finished, as a game",
+      "3D went: Past tense of go",
+      "4D grab: Quickly take, as a bite",
+      "5D lava: Volcano's flow",
+    ],
+    "pattern": 2,
+    "rows": [
+      "##how",
+      "glove",
+      "raven",
+      "avert",
+      "bar##",
+    ],
+    "seed": 1,
+  },
+  {
+    "entries": [
+      "1A dub: Give a name to",
+      "4A bison: Great Plains grazer",
+      "6A amuse: Tickle the funny bone",
+      "7A yeast: Beer fermenter",
+      "8A sly: Cunning",
+      "1D dimes: Ten-cent coins",
+      "2D usual: Customary",
+      "3D bossy: Fond of giving orders",
+      "4D bay: Horse color, or a type of leaf",
+      "5D net: Tennis court divider",
+    ],
+    "pattern": 3,
+    "rows": [
+      "#dub#",
+      "bison",
+      "amuse",
+      "yeast",
+      "#sly#",
+    ],
+    "seed": 48213,
+  },
+  {
+    "entries": [
+      "1A wore: Had on",
+      "5A odor: Smell",
+      "6A edges: Advantages",
+      "8A luck: What a four-leaf clover is said to bring",
+      "9A yeti: Himalayan legend",
+      "1D woe: Misery",
+      "2D oddly: In a strange way",
+      "3D rogue: Scoundrel",
+      "4D erect: Put up, as a tent",
+      "7D ski: Piste glider",
+    ],
+    "pattern": 6,
+    "rows": [
+      "wore#",
+      "odor#",
+      "edges",
+      "#luck",
+      "#yeti",
+    ],
+    "seed": 4267641750,
+  },
+]
+`;
