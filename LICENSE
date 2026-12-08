@@ -19,3 +19,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+Scope: the licence above covers the code. Data files are licensed as listed in NOTICE:
+most are original to this project and MIT, but the word selections derived from the
+FrequencyWords list (the Five answer list and the crossword word list) are CC BY-SA 4.0.

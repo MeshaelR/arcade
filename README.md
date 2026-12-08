@@ -5,6 +5,8 @@ unlimited random puzzles (`/play/sudoku?seed=48213&v=hard`), per-profile saves t
 a household board with streaks, and full offline play. Svelte 5 + Vite client, Bun + Hono + SQLite server.
 No accounts, analytics, ads or third-party origins. Profiles are names without passwords: run it on a trusted network.
 
+Licence: code MIT; data files as listed in NOTICE (the Five answer list and the crossword word list are derived from FrequencyWords and are CC BY-SA 4.0).
+
 ## Run
 `npm ci`, then `npm run build` and `ARCADE_DB=./data/arcade.sqlite npm start` (serves `dist/` on :8080).
 `npm run dev` (Vite, proxies `/api` to `PORT`, default 8080) next to `npm run dev:server`.

@@ -53,7 +53,7 @@
   <section>
     <h2>About</h2>
     <p>Arcade is a small household puzzle app. No accounts, no ads, no tracking. Daily puzzles are the same for everyone and reset at midnight in Toronto.</p>
-    <p class="muted small">Word lists and their licenses are listed in the project's NOTICE file.</p>
+    <p class="muted small">Code is MIT; data files are licensed as listed in the project's NOTICE file. The Five answer list and the crossword words are selected with FrequencyWords by Hermit Dave (from OpenSubtitles), CC BY-SA 4.0.</p>
   </section>
 </div>
 

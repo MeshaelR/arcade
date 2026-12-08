@@ -1,24 +1,84 @@
 arcade
-Copyright (c) 2026 arcade contributors. Licensed under the MIT License (see LICENSE).
+Copyright (c) 2026 arcade contributors.
 
-Third-party software is used through npm under its own licenses (Svelte, Vite,
-Hono, Bun, Workbox and others); see each package's license in node_modules.
+Licensing in one line: the code is MIT (see LICENSE); the data files are licensed as listed
+below. Most data is original to this project and MIT; two selections of words are derived from a
+CC BY-SA 4.0 frequency list and stay CC BY-SA 4.0.
 
-Word lists and licenses
------------------------
-Game agents: every word list, clue bank, theme list or other third-party data
-file shipped in a game folder MUST be listed here, one entry per file:
+Third-party software is used through npm under its own licenses (Svelte, Vite, Hono, Bun,
+Workbox and others); see each package's license in node_modules.
 
-  <file path> - <source name and URL> - <license> - <what was changed>
+=====================================================================================
+ATTRIBUTION (CC BY-SA 4.0)
+=====================================================================================
+"FrequencyWords" by Hermit Dave (https://github.com/hermitdave/FrequencyWords), built from
+OpenSubtitles (https://www.opensubtitles.org), licensed CC BY-SA 4.0
+(https://creativecommons.org/licenses/by-sa/4.0/). Only the file content/2018/en/en_full.txt was
+used, as a frequency ordering to decide which ENABLE words to keep.
 
-Content written for this project (recipes, themes, clues) is MIT like the code.
+These shipped files are derived from it, and are therefore licensed CC BY-SA 4.0 (not MIT):
+
+  games/guess/words.ts, the ANSWERS list (the 5-letter ENABLE words that appear in the
+      frequency list, minus the blocklist, then hand-edited). No counts or ranks are shipped.
+  games/crossword/words.txt (the most frequent of the common 3-5 letter ENABLE words, then
+      hand-edited) and the word selection that games/crossword/clues.json is keyed by (its keys
+      are exactly the words of words.txt). No counts or ranks are shipped.
+
+Changes made: intersected with ENABLE, filtered by length and a blocklist, inflections and
+names removed by script and by hand, a few words added by hand, sorted. The CC BY-SA 4.0 terms
+apply to those word selections: if you reuse or adapt them, credit Hermit Dave / OpenSubtitles,
+link the licence, say what you changed, and share your version under CC BY-SA 4.0. The clue
+sentences in clues.json are original text by this project (MIT, below); only the selection of
+which words they belong to is CC BY-SA. The rest of the app is not an adaptation of that data
+and stays MIT; shipping both in one app is an aggregation, not a relicensing.
+
+The source files (data-src/freq.txt, data-src/common-3-5.txt) are CC BY-SA 4.0 too. They are
+in the repository but not in the web app or the Docker image.
+
+=====================================================================================
+DATA FILES, ONE ENTRY EACH
+=====================================================================================
+Format: <file> - <source> - <licence> - <what was changed>
+
+Source data (data-src/, not shipped in the app or the image)
+  data-src/enable1.txt - ENABLE word list (ENABLE2K, Alan Beale et al.), https://raw.githubusercontent.com/dolph/dictionary/master/enable1.txt - public domain - unchanged
+  data-src/freq.txt - FrequencyWords by Hermit Dave (OpenSubtitles 2018), https://github.com/hermitdave/FrequencyWords - CC BY-SA 4.0 (content; the repo's code is MIT) - top 60,000 rows of content/2018/en/en_full.txt, reformatted to word<TAB>count
+  data-src/offensive.txt - written for this project - MIT - n/a
+  data-src/common-3-5.txt - derived by data-src/derive.mjs from the three files above - CC BY-SA 4.0 (carries ranks from freq.txt) - ENABLE words of 3-5 letters in the top 25,000 by frequency, minus the blocklist
+
+Five (games/guess; details in games/guess/NOTICE.md)
+  games/guess/words.ts, GUESSES - ENABLE, via data-src/enable1.txt - public domain - the 8,636 five-letter words, concatenated into a TypeScript list
+  games/guess/words.ts, ANSWERS - derived from ENABLE and FrequencyWords (see ATTRIBUTION) - CC BY-SA 4.0 - five-letter ENABLE words present in freq.txt, minus offensive.txt, plurals and past tenses removed by script, names, slang and obscure words removed by hand, a few added back; A-Z, no counts
+  games/guess/tools/exclude.txt, include.txt - written for this project - MIT - the hand review of the answer list
+  The answer list is not the New York Times list and was not built from it.
+
+Mini Crossword (games/crossword; details in games/crossword/NOTICE.md)
+  games/crossword/words.txt - derived from ENABLE and FrequencyWords (see ATTRIBUTION) - CC BY-SA 4.0 - the most frequent surviving 3-5 letter words per length, hand exclusions and additions (tools/exclude.txt, keep.txt, extra.txt), no counts
+  games/crossword/clues.json - clue text written for this project in 2026 by Claude (Anthropic), edited by hand - MIT for the clue text; the key set (the word selection) is CC BY-SA 4.0 as above - no text from any published crossword or dictionary
+  games/crossword/tools/*.txt - written for this project - MIT - exclusions and additions to the word picking
+
+Word Search (games/wordsearch; details in games/wordsearch/NOTICE.md)
+  games/wordsearch/themes.ts - 30 themes and their words, written for this project - MIT - no source list was copied; not derived from the frequency list
+  games/wordsearch/blocklist.ts - generated from data-src/offensive.txt (MIT) by tools/build-blocklist.mjs - MIT - words of 3-12 letters that may never appear in a grid
+  (tools/check-themes.mjs reads ENABLE only to report unknown words; nothing from ENABLE or the frequency list is shipped in this game)
+
+Alchemy (games/alchemy; details in games/alchemy/NOTICE.md)
+  games/alchemy/alchemy.json - 120 elements, emoji and 216 recipes with "why" lines, written for this project - MIT - no recipe table copied from Little Alchemy or any other game; emoji are Unicode characters drawn by the device's own font
+
+Alibi (games/mystery; details in games/mystery/NOTICE.md)
+  games/mystery/data.ts - settings, 30 suspect names with emoji and traits, rooms, items and closing lines, written for this project - MIT - nothing taken from any published whodunit or logic-grid product
+  games/mystery/text.ts - clue, crime-line and epilogue phrasing templates, written for this project - MIT
+
+Sudoku (games/sudoku; details in games/sudoku/NOTICE.md)
+  No data files. Generator, solver and grader are original code; no puzzles or grids are included.
+
+Klondike (games/klondike; details in games/klondike/NOTICE.md)
+  games/klondike/deal-lists.ts - integer deal seeds proven winnable by the project's own solver - MIT - original; no third-party data. Cards are drawn in CSS, no card art.
+
+Spider (games/spider; details in games/spider/NOTICE.md)
+  games/spider/winnable.json - integer deal seeds proven winnable by the project's own solver - MIT - original; no third-party data. Cards are drawn in CSS, no card art.
+
+App icons (web/public) are generated by scripts/make-icons.mjs from this project's own artwork - MIT.
+
+Content written for this project (recipes, themes, clues, names, texts) is MIT like the code.
 Never copy lists or clues from commercial puzzle products.
-
-data-src/enable1.txt - ENABLE word list, https://raw.githubusercontent.com/dolph/dictionary/master/enable1.txt - public domain - unchanged
-data-src/freq.txt - FrequencyWords by Hermit Dave (OpenSubtitles 2018), https://github.com/hermitdave/FrequencyWords - CC BY-SA 4.0 (content; repo code is MIT) - top 60,000 rows of content/2018/en/en_full.txt, reformatted to word<TAB>count
-data-src/offensive.txt - written for this project - MIT - n/a
-data-src/common-3-5.txt - derived by data-src/derive.mjs from the three files above - CC BY-SA 4.0 (carries ranks from freq.txt) - ENABLE words of 3-5 letters in the top 25,000 by frequency, minus the blocklist
-
-data-src/ is source data and is not shipped in the app or the Docker image.
-A game that ships frequency counts or ranks from freq.txt ships CC BY-SA 4.0
-data and must credit Hermit Dave / OpenSubtitles and say so here.
