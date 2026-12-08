@@ -4,10 +4,13 @@
   import type { SpiderPuzzle } from '../../../../games/spider/index';
   import { COLS, canDeal, canMove, isMovable, play, rankTargets, undoLast } from '../../../../games/spider/rules';
   import type { Action, SpiderState } from '../../../../games/spider/rules';
-  import { suggest } from '../../../../games/spider/solver';
+  import { Hinter } from '../../../../games/spider/solver';
   import { GLYPHS, PAD, RANKS, RANK_NAMES, SUIT_NAMES, layout } from './layout';
 
   let { puzzle, state: bd, update, ctx }: GameProps<SpiderPuzzle, SpiderState> = $props();
+
+  // Remembers the winning line a hint found, so pressing Hint again follows it instead of searching afresh.
+  const hinter = $derived(new Hinter(puzzle.stock));
 
   let tw = $state(0);
   let th = $state(0);
@@ -40,6 +43,11 @@
     clearTimeout(msgTimer);
     msgTimer = setTimeout(() => (msg = ''), ms);
   }
+  /** A successful action retires any old message, so the move counter comes back. */
+  function hush() {
+    msg = '';
+    clearTimeout(msgTimer);
+  }
   function rattle(key: string) {
     shake = key;
     clearTimeout(shakeTimer);
@@ -71,6 +79,7 @@
     landing = removed ? null : { at: next, col: to, from: (base.cols[to] as number[]).length };
     flash = removed ? { at: next, col: to } : null;
     ctx.haptic(removed ? 'ok' : 'tap');
+    hush();
     update(next);
     return next;
   }
@@ -88,6 +97,7 @@
     dealt = { at: next };
     flash = next.found.length > bd.found.length ? { at: next, col: -1 } : null;
     ctx.haptic(flash ? 'ok' : 'tap');
+    hush();
     update(next);
   }
 
@@ -96,20 +106,22 @@
     const next = undoLast(bd);
     if (!next) return;
     ctx.haptic('tap');
+    hush();
     update(next);
   }
 
   function hint() {
     if (ctx.done) return;
-    const a = suggest(bd, puzzle.stock);
+    const a = hinter.next(bd);
     if (!a) {
-      say('No moves left. Try Undo.');
+      say('No new move to suggest. Try Undo.');
       ctx.haptic('err');
       return;
     }
     const next: SpiderState = { ...bd, hints: bd.hints + 1 };
     hintMv = { at: next, action: a };
     ctx.hint();
+    hush();
     update(next);
     clearTimeout(hintTimer);
     hintTimer = setTimeout(() => (hintMv = null), 5000);
@@ -121,15 +133,22 @@
   /** A tap that moved a run, so a second tap on it can try the next destination. */
   let cycle: { base: SpiderState; from: number; idx: number; n: number; dests: number[]; pos: number; result: SpiderState } | null = null;
 
-  function tapCard(col: number, idx: number) {
+  let tipShown = false;
+
+  /** Where the run that just moved now starts, for the keyboard cursor to follow. */
+  const landedAt = (next: SpiderState | null, to: number, n: number): { col: number; idx: number } | null =>
+    next ? { col: to, idx: Math.max(0, (next.cols[to] as number[]).length - n) } : null;
+
+  function tapCard(col: number, idx: number): { col: number; idx: number } | null {
     const cards = bd.cols[col] as number[];
     if (cycle && bd === cycle.result && cycle.dests.length > 1) {
       const to = cycle.dests[cycle.pos] as number;
       if (col === to && idx === (bd.cols[to] as number[]).length - cycle.n) {
         const pos = (cycle.pos + 1) % cycle.dests.length;
-        const next = doMove(cycle.from, cycle.idx, cycle.dests[pos] as number, cycle.base);
+        const dest = cycle.dests[pos] as number;
+        const next = doMove(cycle.from, cycle.idx, dest, cycle.base);
         if (next) cycle = { ...cycle, pos, result: next };
-        return;
+        return landedAt(next, dest, cycle?.n ?? 1);
       }
     }
     cycle = null;
@@ -137,18 +156,26 @@
       if (idx >= (bd.down[col] as number)) say('Only a run of one suit, in order, moves together');
       rattle(`${col}-${idx}`);
       ctx.haptic('err');
-      return;
+      return null;
     }
     const dests = rankTargets(bd, col, idx);
     if (dests.length === 0) {
       say('No place for that run');
       rattle(`${col}-${idx}`);
       ctx.haptic('err');
-      return;
+      return null;
     }
     const base = bd;
+    const n = cards.length - idx;
     const next = doMove(col, idx, dests[0] as number);
-    if (next) cycle = { base, from: col, idx, n: cards.length - idx, dests, pos: 0, result: next };
+    if (next) {
+      cycle = { base, from: col, idx, n, dests, pos: 0, result: next };
+      if (dests.length > 1 && !tipShown) {
+        tipShown = true;
+        say('Tap it again for another column', 3600);
+      }
+    }
+    return landedAt(next, dests[0] as number, n);
   }
 
   function selectCard(col: number, idx: number) {
@@ -162,23 +189,25 @@
       sel = null;
       return;
     }
+    hintMv = null; // acting on the hint: its outline would hide the selection
     sel = { at: bd, col, idx };
     ctx.haptic('tap');
   }
 
   /** With a run selected, a tap anywhere in a column tries to drop it there. */
-  function dropSelected(col: number) {
+  function dropSelected(col: number): { col: number; idx: number } | null {
     const s = selNow;
-    if (!s) return;
+    if (!s) return null;
     sel = null;
     cycle = null;
-    if (col === s.col) return;
+    if (col === s.col) return null;
     if (!canMove(bd, s.col, s.idx, col)) {
       say('That run does not fit there');
       ctx.haptic('err');
-      return;
+      return null;
     }
-    doMove(s.col, s.idx, col);
+    const n = (bd.cols[s.col] as number[]).length - s.idx;
+    return landedAt(doMove(s.col, s.idx, col), col, n);
   }
 
   // --- pointer: tap, long-press or right-click to select, drag to move ----------------------------
@@ -205,14 +234,18 @@
 
   function pdown(e: PointerEvent) {
     if (ctx.done || !L || down) return;
-    const target = e.target as HTMLElement;
-    const colEl = target.closest<HTMLElement>('[data-col]');
-    if (!colEl) return;
-    const col = Number(colEl.dataset.col);
-    const cardEl = target.closest<HTMLElement>('[data-idx]');
-    const idx = cardEl ? Number(cardEl.dataset.idx) : -1;
+    // The card is found from where the finger landed, never from e.target: a card that is still
+    // animating in (Deal) would otherwise swallow taps meant for the strip beneath it.
+    const col = colAt(e.clientX);
+    const y = e.clientY - tableEl!.getBoundingClientRect().top;
+    const ys = L.ys[col] as number[];
+    let idx = -1;
+    if (ys.length > 0 && y >= (ys[0] as number) && y <= (ys[ys.length - 1] as number) + L.cardH) {
+      idx = 0;
+      while (idx + 1 < ys.length && (ys[idx + 1] as number) <= y) idx++;
+    }
     const movable = idx >= 0 && isMovable(bd.cols[col] as number[], bd.down[col] as number, idx);
-    const cardTop = cardEl ? cardEl.getBoundingClientRect().top : e.clientY;
+    const cardTop = idx >= 0 ? tableEl!.getBoundingClientRect().top + (ys[idx] as number) : e.clientY;
     down = {
       id: e.pointerId,
       col,
@@ -250,6 +283,7 @@
       clearTimeout(d.lp);
       cycle = null;
       sel = null;
+      hintMv = null;
       ctx.haptic('tap');
     }
     const r = tableEl!.getBoundingClientRect();
@@ -298,11 +332,19 @@
 
   // --- keyboard ----------------------------------------------------------------------------------
 
+  /** The cursor kept on a card that exists: moves, undo and deal change column lengths under it. */
+  const cur = $derived.by(() => {
+    if (!cursor) return null;
+    const cards = bd.cols[cursor.col] as number[];
+    const idx = Math.max(bd.down[cursor.col] as number, Math.min(cursor.idx, cards.length - 1));
+    return { col: cursor.col, idx: Math.max(0, idx) };
+  });
+
   function moveCursor(dc: number, dr: number) {
-    const c0 = cursor?.col ?? 0;
+    const c0 = cur?.col ?? 0;
     const col = Math.max(0, Math.min(COLS - 1, c0 + dc));
     const cards = bd.cols[col] as number[];
-    let idx = cursor && dc === 0 ? cursor.idx + dr : cards.length - 1;
+    let idx = cur && dc === 0 ? cur.idx + dr : cards.length - 1;
     idx = Math.max(bd.down[col] as number, Math.min(cards.length - 1, idx));
     cursor = { col, idx: Math.max(0, idx) };
   }
@@ -331,11 +373,14 @@
       sel = null;
       cursor = null;
       cycle = null;
-    } else if ((k === 'enter' || k === ' ' || k === 's') && !onButton && cursor) {
-      const cur = cursor;
-      if (k === 's') selectCard(cur.col, cur.idx);
-      else if (selNow) dropSelected(cur.col);
-      else tapCard(cur.col, cur.idx);
+    } else if ((k === 'enter' || k === ' ' || k === 's') && !onButton && cur) {
+      const at = cur;
+      if (k === 's') selectCard(at.col, at.idx);
+      else {
+        // the cursor travels with the run, so Enter again tries its next column
+        const moved = selNow ? dropSelected(at.col) : tapCard(at.col, at.idx);
+        if (moved) cursor = moved;
+      }
     } else return;
     e.preventDefault();
   }
@@ -390,7 +435,7 @@
               class="slot"
               class:warn={warnNow}
               class:hint-dst={hintFrom?.to === c}
-              class:cursor={cursor?.col === c}
+              class:cursor={cur?.col === c}
               aria-label="Empty column"
               data-testid="slot-{c}"
             ></div>
@@ -409,7 +454,7 @@
               class:dealt={dealtNow && i === col.length - 1}
               class:shake={shake === `${c}-${i}`}
               class:lifted={drag && drag.col === c && i >= drag.idx}
-              class:cursor={cursor && cursor.col === c && cursor.idx === i}
+              class:cursor={cur && cur.col === c && cur.idx === i}
               style:top="{L.ys[c]?.[i] ?? 0}px"
               style:--c={c}
               data-idx={i}
@@ -664,7 +709,7 @@
     outline-offset: 1px;
     z-index: 6;
   }
-  .card.hint {
+  .card.hint:not(.sel) {
     outline: 2.5px solid var(--near);
     z-index: 5;
     animation: hint 0.9s ease-in-out infinite alternate;

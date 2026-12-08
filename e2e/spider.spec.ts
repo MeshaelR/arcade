@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { createProfile, uniqueName } from './helpers';
 import { dealFor } from '../games/spider/deal.ts';
-import { initialState, play, rankTargets } from '../games/spider/rules.ts';
+import { initialState, isMovable, play, rankTargets } from '../games/spider/rules.ts';
 import type { Action, SpiderState } from '../games/spider/rules.ts';
 import { solveDeal } from '../games/spider/solver.ts';
 
@@ -25,6 +25,8 @@ async function snapshot(page: Page): Promise<string> {
 async function doAction(page: Page, s: SpiderState, stock: number[], a: Action): Promise<SpiderState> {
   if (a.kind === 'deal') {
     await page.getByTestId('spider-deal').click();
+    // the new cards slide in; a tap aimed at where a card will rest has to wait for it to get there
+    await page.waitForFunction(() => document.getAnimations().length === 0);
     return play(stock, s, a)!;
   }
   const dests = rankTargets(s, a.from, a.idx);
@@ -83,7 +85,7 @@ test('plays a 1-suit deal to the completion sheet, and the save survives a reloa
   for (let i = 0; i < actions.length; i++) {
     s = await doAction(page, s, d.stock, actions[i] as Action);
     if (i === 15) {
-      await page.waitForTimeout(500); // let the landing and deal animations finish before measuring
+      await page.waitForTimeout(750); // let the landing and deal animations finish before measuring
       // every fanned face-up card keeps a 28 px tappable strip, mid-game too
       const strips = await page.evaluate(() => {
         const out: number[] = [];
@@ -112,4 +114,73 @@ test('plays a 1-suit deal to the completion sheet, and the save survives a reloa
   await expect(page.getByTestId('done-sheet')).toContainText('Solved!');
   await expect(page.getByTestId('done-sheet')).toContainText(String(s.moves));
   await expect(page.getByTestId('done-time')).toBeVisible();
+});
+
+test('feedback and hit-testing: messages retire, Deal does not steal taps, selection beats the hint outline', async ({ page }) => {
+  await createProfile(page, uniqueName('Spi'));
+  await page.goto('/play/spider?seed=48213&v=s1');
+  await expect(page.getByTestId('spider-table')).toBeVisible();
+  await expect(page.getByTestId('card-9-4')).toBeVisible();
+  const d = dealFor(Number(await page.getByTestId('spider').getAttribute('data-deal')), 1);
+  const s0 = initialState(d.cols);
+  const msg = page.getByTestId('spider-msg');
+
+  // an error message is gone as soon as the next action succeeds
+  const dead = s0.cols.findIndex((c, i) => rankTargets(s0, i, c.length - 1).length === 0);
+  const live = s0.cols.findIndex((c, i) => rankTargets(s0, i, c.length - 1).length > 0);
+  expect(dead).toBeGreaterThanOrEqual(0);
+  expect(live).toBeGreaterThanOrEqual(0);
+  await tap(page, dead, (s0.cols[dead] as number[]).length - 1);
+  await expect(msg).toContainText('No place');
+  await tap(page, live, (s0.cols[live] as number[]).length - 1);
+  await expect(msg).toContainText('1 move');
+  await expect(msg).not.toContainText('No place');
+  await page.getByTestId('spider-undo').click();
+  await expect(msg).toContainText('2 moves');
+
+  // Hint outlines a run; picking that run up shows the selection outline instead
+  await page.getByTestId('spider-hint').click();
+  const hinted = page.locator('.card.hint').first();
+  await expect(hinted).toBeVisible();
+  await hinted.click({ position: { x: 8, y: 6 }, modifiers: ['Shift'], force: true });
+  await expect(page.locator('.card.sel').first()).toBeVisible();
+  await expect(page.locator('.card.sel.hint')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // a tap right after Deal lands on the card it points at, not on the card still sliding in above it
+  await page.getByTestId('spider-deal').click();
+  const after = play(d.stock, s0, { kind: 'deal' })!;
+  const c = after.cols.findIndex((col) => col.length >= 3 && !isMovable(col, after.down[after.cols.indexOf(col)] as number, col.length - 2));
+  expect(c).toBeGreaterThanOrEqual(0);
+  const under = (after.cols[c] as number[]).length - 2;
+  const box = (await card(page, c, under).boundingBox())!;
+  await page.mouse.click(box.x + 8, box.y + 8);
+  await expect(msg).toContainText('Only a run');
+  await page.waitForTimeout(500);
+  await expect(card(page, c, under + 1)).not.toHaveClass(/sel/);
+});
+
+test('keyboard: the cursor travels with the run, so a second Enter tries the next column', async ({ page }) => {
+  await createProfile(page, uniqueName('Spi'));
+  await page.goto('/play/spider?seed=48213&v=s1');
+  await expect(page.getByTestId('card-9-4')).toBeVisible();
+  const d = dealFor(Number(await page.getByTestId('spider').getAttribute('data-deal')), 1);
+  const s0 = initialState(d.cols);
+  const multi = s0.cols.findIndex((c, i) => rankTargets(s0, i, c.length - 1).length > 1);
+  const col = multi >= 0 ? multi : s0.cols.findIndex((c, i) => rankTargets(s0, i, c.length - 1).length > 0);
+  expect(col).toBeGreaterThanOrEqual(0);
+  const dests = rankTargets(s0, col, (s0.cols[col] as number[]).length - 1);
+  await page.getByTestId('spider-table').focus();
+  for (let i = 0; i < Math.max(col, 1); i++) await page.keyboard.press(col === 0 ? 'ArrowLeft' : 'ArrowRight');
+  await expect(page.locator(`[data-testid^="card-${col}-"].cursor`)).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  const msg = page.getByTestId('spider-msg');
+  await expect(msg).not.toContainText('Only a run');
+  const dest = dests[0] as number;
+  await expect(page.locator(`[data-testid^="card-${dest}-"].cursor`)).toHaveCount(1);
+  if (dests.length > 1) {
+    await page.keyboard.press('Enter');
+    await expect(msg).not.toContainText('Only a run');
+    await expect(page.locator(`[data-testid^="card-${dests[1]}-"].cursor`)).toHaveCount(1);
+  }
 });

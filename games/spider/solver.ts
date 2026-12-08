@@ -5,7 +5,7 @@
  * with a hand-made evaluation; after each deal it keeps the K best boards. Deterministic: no clock,
  * no Math.random, so the same deal and tier always give the same answer.
  */
-import { COLS, canDeal, cloneBoard, dealInPlace, forkBoard, linked, moveInPlace, nextRow, rankOf, suitOf, targets } from './rules';
+import { COLS, canDeal, canMove, cloneBoard, dealInPlace, forkBoard, linked, moveInPlace, nextRow, rankOf, suitOf, targets } from './rules';
 import type { Action, Board } from './rules';
 
 /** Packed action: -1 = deal, else (from * 128 + idx) * 10 + to. */
@@ -258,28 +258,89 @@ export function solveDeal(cols: readonly (readonly number[])[], stockCards: read
   return null;
 }
 
-/** One good action for the Hint button: the first step of a winning line if the search finds one, else the best-looking step. */
-export function suggest(b: Board, stockCards: readonly number[]): Action | null {
-  const r = solveFrom(b, stockCards, TIERS[0] as Tier);
-  if (r && r.actions[0]) return r.actions[0];
-  const codes = genCodes(b);
-  let best: Code | null = null;
-  let bestScore = -Infinity;
-  for (const code of codes) {
-    let child: Board;
-    if (code < 0) {
-      child = cloneBoard(b);
-      dealInPlace(child, nextRow(stockCards, b.stock));
-    } else {
-      const a = unpack(code) as { kind: 'move'; from: number; idx: number; to: number };
-      child = forkBoard(b, a.from, a.to);
-      moveInPlace(child, a.from, a.idx, a.to);
-    }
-    const sc = evaluate(child) - (code < 0 ? 250 : 0);
-    if (sc > bestScore) {
-      bestScore = sc;
-      best = code;
-    }
+/** The board after one action, or null when it is not legal. Never mutates `b`. */
+export function applyAction(b: Board, a: Action, stockCards: readonly number[]): Board | null {
+  if (a.kind === 'deal') {
+    if (!canDeal(b)) return null;
+    const child = cloneBoard(b);
+    dealInPlace(child, nextRow(stockCards, b.stock));
+    return child;
   }
-  return best === null ? null : unpack(best);
+  if (!canMove(b, a.from, a.idx, a.to)) return null;
+  const child = forkBoard(b, a.from, a.to);
+  moveInPlace(child, a.from, a.idx, a.to);
+  return child;
+}
+
+/** Exact identity of a board (column order matters here: the player sees the columns). */
+export function boardKey(b: Board): string {
+  return `${b.cols.map((c) => c.join(',')).join('|')}/${b.down.join(',')}/${b.stock}/${b.found.length}`;
+}
+
+/** Search effort a hint may spend on a winning line before settling for a single good-looking step. */
+export const HINT_TIERS = 3;
+
+/**
+ * Serves the Hint button. A winning line, once found, is remembered with the board expected before each of
+ * its steps, so pressing Hint again walks the same line instead of searching afresh (fresh searches
+ * disagree with each other and used to send the player round in circles). When no line is found, the best
+ * looking step is offered, but never one that leads to a board this hinter has already shown or offered.
+ */
+export class Hinter {
+  private line: { keys: string[]; actions: Action[] } | null = null;
+  private readonly seen = new Set<string>();
+
+  constructor(private readonly stockCards: readonly number[]) {}
+
+  /** Forget everything (a new deal of the cards, or the player wants a fresh start). */
+  reset(): void {
+    this.line = null;
+    this.seen.clear();
+  }
+
+  next(b: Board): Action | null {
+    const key = boardKey(b);
+    this.seen.add(key);
+    const onLine = this.line ? this.line.keys.indexOf(key) : -1;
+    if (this.line && onLine >= 0 && this.line.actions[onLine]) return this.line.actions[onLine] as Action;
+    this.line = null;
+    for (let t = 0; t < Math.min(HINT_TIERS, TIERS.length); t++) {
+      const r = solveFrom(b, this.stockCards, TIERS[t] as Tier);
+      if (!r || r.actions.length === 0) continue;
+      const keys: string[] = [];
+      let cur: Board = b;
+      let ok = true;
+      for (const a of r.actions) {
+        keys.push(boardKey(cur));
+        const n = applyAction(cur, a, this.stockCards);
+        if (!n) {
+          ok = false;
+          break;
+        }
+        cur = n;
+      }
+      if (!ok) continue;
+      this.line = { keys, actions: r.actions };
+      return r.actions[0] as Action;
+    }
+    let best: Action | null = null;
+    let bestScore = -Infinity;
+    for (const code of genCodes(b)) {
+      const a = unpack(code);
+      const child = applyAction(b, a, this.stockCards);
+      if (!child) continue;
+      const ck = boardKey(child);
+      if (this.seen.has(ck)) continue;
+      const sc = evaluate(child) - (code < 0 ? 250 : 0);
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = a;
+      }
+    }
+    if (best) {
+      const child = applyAction(b, best, this.stockCards);
+      if (child) this.seen.add(boardKey(child));
+    }
+    return best;
+  }
 }
