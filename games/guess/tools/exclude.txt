@@ -1,0 +1,27 @@
+# Answers removed by eye from the frequency-ordered candidates (node tools/build-words.mjs --candidates).
+# One word per line; the text after the word is the reason. Names, brands and places are proper nouns; the rest
+# are obscure, slang, interjections, crude, or unpleasant in a game two people play every morning.
+# batch 1 (ranks 1-700)
+peter henry harry jimmy billy tommy bobby roger maria jerry kelly laura china jenny japan louis jones robin terry jesse
+molly carol sally donna teddy mason kitty texas lewis bible holly nancy randy greek ralph sandy shawn riley rocky logan
+colin dutch sonny perry romeo paris smith roman benny sarge drake sonic bleep gimme fella bloke idiot loser lousy mommy
+chuck joker
+# batch 2 (ranks 700-1500)
+erica patty pedro chang corps piper willy fanny louie howdy burke belle rehab swiss mafia kiddo aunty pinky marge dolly
+wally missy hogan devon gemma tammy swine lacey rabbi piggy psych fatty senor filth momma yummy fritz brent snuck shiva
+buffy paddy butch mamma tying takin morse liang monte legit scram telly sissy abbey ahold costa judas amigo ariel dowry
+suing doggy macho ginny brock padre patsy kerry chemo stein sully gabby whoop shalt hubby golly mammy chile ducky pasha
+lupin bosom rouge chico clink thine goody theta welsh yikes adios lorry recon homey serge abbot tesla spank hallo sahib
+wench youse voila hydra kappa nelly moira trans congo chevy santo rowan garth potty griff aloha samba honda swain sheik
+silva mecca lotte yahoo weber harem terra girly chino mambo flack privy mondo britt cisco mater croft aargh pilar pence
+hotch borne friar pappy emery jihad emmet twain porky jacky baldy daffy erect papal dicky merle roper goner mayan clary
+mavis swede wacko laird bonny primo petit liege coney corky fitch prima massa thunk pooch gunny leone feces fiver crore
+hooch welch alamo lolly savoy gonzo moray cuddy kraft panty nance matey dinky aggie
+# obscure
+aorta sahib seine cater quark swami jiffy caddy gloat
+# second pass over the finished list: clinical, crude, insulting, or British spellings of words already present
+bowel tumor fetus fetal ulcer vixen louse leper nymph cocky cumin dweeb klutz metre mould colon femur
+# review findings: crude, upsetting or proper-noun-flavoured as a daily answer
+noose bigot spook pansy harpy cupid trump homer titan
+# US-only spellings (Toronto household; they stay valid guesses): the -or/-er forms Canadians write -our/-re
+color honor favor armor humor labor rigor rumor savor valor vapor vigor arbor fiber liter saber moldy

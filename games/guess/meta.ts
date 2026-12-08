@@ -6,10 +6,8 @@ export const meta: GameMeta = {
   name: 'Five',
   icon: '🔤',
   kind: 'puzzle',
-  variants: [
-    { id: 'normal', label: 'Normal' },
-    { id: 'hard', label: 'Hard' },
-  ],
+  // One variant: hard mode is a switch stored in the game state (it can only be flipped before the first guess).
+  variants: [{ id: 'normal', label: 'Standard' }],
   dailyVariant: 'normal',
-  blurb: 'Guess the five-letter word in six tries.',
+  blurb: 'Guess the five-letter word in six tries. Green is right, yellow is in the word elsewhere, grey is not in it.',
 };
