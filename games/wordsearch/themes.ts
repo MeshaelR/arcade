@@ -78,7 +78,7 @@ export const THEMES: readonly Theme[] = [
   ),
   t(
     'Wardrobe',
-    'shirt jacket sweater scarf gloves mittens hat cap boots sandals sneakers socks jeans shorts skirt dress coat vest tie belt apron robe hoodie cardigan overalls leggings tights blouse trousers bonnet poncho sarong',
+    'shirt jacket sweater scarf gloves mittens hat cap boots sandals sneakers socks jeans shorts skirt dress coat vest tie belt apron robe hoodie cardigan overalls tunic tights blouse trousers bonnet poncho sarong',
   ),
   t(
     'Around the House',

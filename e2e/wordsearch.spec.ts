@@ -118,7 +118,8 @@ test.describe('desktop', () => {
 
     // keyboard: arrows to the first letter, Enter, arrows to the last letter, Enter
     const w = puzzle.words[4]!;
-    await page.getByTestId('ws-grid').focus();
+    // no click or Tab first: on a desktop the grid already has the keyboard
+    await expect(page.getByTestId('ws-grid')).toBeFocused();
     const goTo = async (cur: number, to: number) => {
       const dr = Math.floor(to / n) - Math.floor(cur / n);
       const dc = (to % n) - (cur % n);
@@ -141,5 +142,67 @@ test.describe('desktop', () => {
     await page.getByTestId('ws-grid').focus();
     await page.keyboard.press('h');
     await expect(page.getByTestId('ws-hint-count')).toHaveText('1');
+  });
+});
+
+test('word search: a second finger on the grid does not hijack a drag', async ({ page }) => {
+  await createProfile(page, uniqueName('Wsc'));
+  await page.goto(`/play/wordsearch?seed=${SEED}&v=${VARIANT}`);
+  await expect(page.getByTestId('ws-grid')).toBeVisible();
+  const w = puzzle.words[0]!;
+  const a = await centre(page, w.start);
+  const b = await centre(page, w.end);
+  const other = await centre(page, puzzle.words[5]!.start);
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', pts: { x: number; y: number; id: number }[]) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p) => ({ x: p.x, y: p.y, id: p.id })) });
+  const f1 = (p: { x: number; y: number }) => ({ ...p, id: 1 });
+  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  await touch('touchStart', [f1(a)]);
+  await touch('touchMove', [f1(mid)]);
+  // a second finger lands elsewhere and lifts again, while the first is still down
+  await touch('touchStart', [f1(mid), { ...other, id: 2 }]);
+  await touch('touchEnd', [{ ...other, id: 2 }]);
+  await touch('touchMove', [f1(b)]);
+  await expect(page.getByTestId('ws-bubble')).toHaveText(w.word);
+  await touch('touchEnd', [f1(b)]);
+  await expect(page.getByTestId(`ws-word-${w.word}`)).toHaveAttribute('data-found', 'true');
+  await expect(page.getByTestId('ws-count')).toContainText(`1 / ${puzzle.words.length}`);
+});
+
+test('word search: a hint repeated on the same cell lasts its full time', async ({ page }) => {
+  await createProfile(page, uniqueName('Wsd'));
+  // one word left, so every hint lands on the same cell
+  await page.goto(`/play/wordsearch?seed=${SEED}&v=${VARIANT}`);
+  await expect(page.getByTestId('ws-grid')).toBeVisible();
+  for (let i = 0; i < puzzle.words.length - 1; i++) await dragWord(page, i);
+  await page.getByTestId('ws-hint').click();
+  await expect(page.getByTestId('ws-hint-ring')).toBeVisible();
+  await page.waitForTimeout(2000);
+  await page.getByTestId('ws-hint').click();
+  await expect(page.getByTestId('ws-hint-count')).toHaveText('2');
+  await page.waitForTimeout(1200); // past the first hint's 2.6 s, well inside the second's
+  await expect(page.getByTestId('ws-hint-ring')).toBeVisible();
+});
+
+test.describe('small phone', () => {
+  test.use({ viewport: { width: 360, height: 640 } });
+
+  // seed 10364 hard: a random puzzle (with the seed bar) holding 10-letter words
+  test('word search: words stay in their columns and cells stay tappable at 360x640', async ({ page }) => {
+    await createProfile(page, uniqueName('Wse'));
+    await page.goto('/play/wordsearch?seed=10364&v=hard');
+    await expect(page.getByTestId('ws-grid')).toBeVisible();
+    const hard = logic.generate(10364, 'hard');
+    expect(Math.max(...hard.words.map((x) => x.word.length))).toBeGreaterThanOrEqual(9);
+    const over = await page.getByTestId('ws-words').evaluate((ul) =>
+      [...ul.querySelectorAll('li')].filter((li) => li.querySelector('.txt')!.getBoundingClientRect().right > li.getBoundingClientRect().right + 0.5).map((li) => li.textContent),
+    );
+    expect(over).toEqual([]);
+    const grid = (await page.getByTestId('ws-grid').boundingBox())!;
+    expect(grid.width / 12).toBeGreaterThanOrEqual(26);
+    const vp = page.viewportSize()!;
+    const hintBox = (await page.getByTestId('ws-hint').boundingBox())!;
+    expect(hintBox.y + hintBox.height).toBeLessThanOrEqual(vp.height);
   });
 });

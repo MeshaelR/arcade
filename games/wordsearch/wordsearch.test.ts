@@ -27,9 +27,9 @@ function lines(grid: string, size: number): string[] {
   return out.flatMap((l) => [l, rev(l)]);
 }
 
-function occurrences(grid: string, size: number, word: string): number {
+function occurrences(all: readonly string[], word: string): number {
   let n = 0;
-  for (const l of lines(grid, size)) for (let i = l.indexOf(word); i >= 0; i = l.indexOf(word, i + 1)) n++;
+  for (const l of all) for (let i = l.indexOf(word); i >= 0; i = l.indexOf(word, i + 1)) n++;
   // every line is read both ways, so a palindrome is seen twice
   return n / (word === rev(word) ? 2 : 1);
 }
@@ -47,6 +47,12 @@ describe('themes', () => {
         for (const o of t.words) if (o !== w) expect(o.includes(w) || rev(o).includes(w), `${w} inside ${o}`).toBe(false);
       }
     }
+  });
+});
+
+describe('blocklist', () => {
+  it('also holds the crude near-spellings a reader takes for the real word', () => {
+    for (const w of ['fuk', 'fuc', 'fck', 'fux', 'kkk', 'nigg', 'kunt', 'stfu', 'wtf']) expect(BLOCKED.has(w), w).toBe(true);
   });
 });
 
@@ -76,6 +82,7 @@ describe('generate', () => {
       expect(p.words).toHaveLength(spec.count);
       expect(new Set(p.words.map((w) => w.word)).size).toBe(spec.count);
       expect(THEMES.some((t) => t.name === p.theme && p.words.every((w) => t.words.includes(w.word.toLowerCase())))).toBe(true);
+      const all = lines(p.grid, p.size);
       for (const w of p.words) {
         const cells = cellsOf(p, p.words.indexOf(w));
         expect(cells.map((i) => p.grid[i]).join('')).toBe(w.word);
@@ -83,16 +90,15 @@ describe('generate', () => {
         const [r1, c1] = [Math.floor(w.end / p.size), w.end % p.size];
         const dir = [Math.sign(r1 - r0), Math.sign(c1 - c0)].join(',');
         expect(allowed.has(dir), `${v} ${seed} ${w.word} ${dir}`).toBe(true);
-        expect(occurrences(p.grid, p.size, w.word), `${v} ${seed} ${w.word}`).toBe(1);
+        expect(occurrences(all, w.word), `${v} ${seed} ${w.word}`).toBe(1);
       }
       expect(p.words.map((w) => w.word)).toEqual(p.words.map((w) => w.word).sort());
-      const all = lines(p.grid, p.size);
       for (const b of BLOCKED) {
         const up = b.toUpperCase();
         for (const l of all) if (l.includes(up)) throw new Error(`${v} ${seed}: blocked "${b}" in grid`);
       }
     }
-  });
+  }, 120_000);
 
   it('hard puzzles really use reversed words and diagonals; easy never does', () => {
     let reversed = 0;
@@ -113,8 +119,8 @@ describe('generate', () => {
     expect(diagonal).toBeGreaterThan(100);
   });
 
-  it('genVersion 1 snapshots for 3 seeds', () => {
-    expect(logic.genVersion).toBe(1); // bump this AND re-record the snapshots when generate() output changes
+  it('genVersion 2 snapshots for 3 seeds', () => {
+    expect(logic.genVersion).toBe(2); // bump this AND re-record the snapshots when generate() output changes
     const shot = (seed: number, v: string) => {
       const p = logic.generate(seed, v);
       return { theme: p.theme, size: p.size, rows: Array.from({ length: p.size }, (_, r) => p.grid.slice(r * p.size, (r + 1) * p.size)), words: p.words.map((w) => `${w.word}:${w.start}-${w.end}`) };

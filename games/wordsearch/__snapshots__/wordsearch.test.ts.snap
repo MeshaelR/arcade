@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`generate > genVersion 1 snapshots for 3 seeds 1`] = `
+exports[`generate > genVersion 2 snapshots for 3 seeds 1`] = `
 {
   "easy": {
     "rows": [

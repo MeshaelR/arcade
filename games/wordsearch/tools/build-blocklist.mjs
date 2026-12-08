@@ -6,14 +6,13 @@ import { fileURLToPath } from 'node:url';
 
 const src = fileURLToPath(new URL('../../../data-src/offensive.txt', import.meta.url));
 const out = fileURLToPath(new URL('../blocklist.ts', import.meta.url));
-const words = [
-  ...new Set(
-    readFileSync(src, 'utf8')
-      .split(/\r?\n/)
-      .map((w) => w.trim().toLowerCase())
-      .filter((w) => /^[a-z]{3,12}$/.test(w)),
-  ),
-].sort();
+// Crude near-spellings and abbreviations a reader takes for the real word; the dictionary list has only the
+// proper spellings. Kept here, not in data-src, which other games share.
+const EXTRA = ['fuk', 'fuc', 'fck', 'fuq', 'fux', 'phuk', 'kkk', 'nigg', 'kunt', 'stfu', 'wtf'];
+const fromFile = readFileSync(src, 'utf8')
+  .split(/\r?\n/)
+  .map((w) => w.trim().toLowerCase());
+const words = [...new Set([...EXTRA, ...fromFile].filter((w) => /^[a-z]{3,12}$/.test(w)))].sort();
 
 writeFileSync(
   out,

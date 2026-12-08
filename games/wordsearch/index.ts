@@ -193,7 +193,7 @@ const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isI
 
 const logic: GameLogic<WsPuzzle, WsState> = {
   ...meta,
-  genVersion: 1,
+  genVersion: 2,
   generate,
   initialState: () => ({ found: [], tries: 0, hints: 0 }),
   validate(p, s): s is WsState {

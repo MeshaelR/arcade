@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import type { GameProps } from '../../../../games/core/types';
   import { lineBetween, snapPath } from '../../../../games/wordsearch/geometry';
   import { cellsOf, wordAt } from '../../../../games/wordsearch/index';
@@ -20,7 +20,7 @@
 
   let svgEl = $state<SVGSVGElement>();
   /** A drag in progress. */
-  let drag = $state<{ start: number; cells: number[] } | null>(null);
+  let drag = $state<{ id: number; start: number; cells: number[] } | null>(null);
   /** First letter chosen by a tap (or Enter), waiting for the last letter. */
   let anchor = $state<number | null>(null);
   /** Keyboard cursor; only drawn after a key was pressed. */
@@ -29,6 +29,7 @@
   let feedback = $state<{ text: string; kind: 'ok' | 'miss' | 'dupe' } | null>(null);
   let hintCell = $state<number | null>(null);
   let hintWord = $state<number | null>(null);
+  let hintSeq = 0;
   let fresh = $state<number | null>(null);
   let live = $state('');
 
@@ -118,9 +119,9 @@
     ctx.hint();
     hintWord = w;
     hintCell = puzzle.words[w]!.start;
-    const mine = hintCell;
+    const token = ++hintSeq;
     later(() => {
-      if (hintCell === mine) {
+      if (hintSeq === token) {
         hintCell = null;
         hintWord = null;
       }
@@ -138,28 +139,29 @@
   const clampCell = (n: number) => Math.min(puzzle.size - 1, Math.max(0, Math.floor(n)));
 
   function down(e: PointerEvent) {
-    if (ctx.done || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    // one finger at a time: a second touch (a palm, the other thumb) must not hijack a drag in progress
+    if (ctx.done || drag || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
     const p = toCells(e);
     if (!p) return;
     kbd = false;
     svgEl?.setPointerCapture(e.pointerId);
     const start = clampCell(p.v) * puzzle.size + clampCell(p.u);
-    drag = { start, cells: [start] };
+    drag = { id: e.pointerId, start, cells: [start] };
     feedback = null;
   }
   function move(e: PointerEvent) {
-    if (!drag) return;
+    if (!drag || e.pointerId !== drag.id) return;
     const p = toCells(e);
     if (!p) return;
     const s = drag.start;
     const cells = snapPath(puzzle.size, s, p.u - (colOf(s) + 0.5), p.v - (rowOf(s) + 0.5));
     if (cells.length !== drag.cells.length) {
       ctx.haptic('tap');
-      drag = { start: s, cells };
+      drag = { id: drag.id, start: s, cells };
     }
   }
-  function up() {
-    if (!drag) return;
+  function up(e: PointerEvent) {
+    if (!drag || e.pointerId !== drag.id) return;
     const d = drag;
     drag = null;
     if (d.cells.length >= 2) {
@@ -169,9 +171,14 @@
       tap(d.start);
     }
   }
-  function cancel() {
-    drag = null;
+  function cancel(e: PointerEvent) {
+    if (drag && e.pointerId === drag.id) drag = null;
   }
+
+  // Desktop: put the keyboard to work straight away (a phone would pop nothing up, but skip it there anyway).
+  onMount(() => {
+    if (!ctx.done && matchMedia('(pointer: fine)').matches) svgEl?.focus({ preventScroll: true });
+  });
 
   // ---- keyboard input ------------------------------------------------------------------------------------
   function key(e: KeyboardEvent) {
@@ -197,7 +204,7 @@
   }
 </script>
 
-<div class="ws" data-testid="ws" data-size={puzzle.size} style="--rows:{Math.ceil(total / 3)}">
+<div class="ws" data-testid="ws" data-size={puzzle.size} style="--rows:{Math.ceil(total / 3)};--maxlen:{Math.max(...puzzle.words.map((w) => w.word.length))}">
   <div class="banner">
     {#if showBubble}
       {#key bubbleKind + bubbleText}
@@ -223,6 +230,7 @@
         onpointermove={move}
         onpointerup={up}
         onpointercancel={cancel}
+        onlostpointercapture={cancel}
         oncontextmenu={(e) => e.preventDefault()}
         onkeydown={key}
         onblur={() => (kbd = false)}
@@ -270,6 +278,7 @@
 
   <div class="foot">
     <span class="count" data-testid="ws-count"><b>{ws.found.length}</b> / {total} found</span>
+    <span class="keys" aria-hidden="true">Arrows move · Enter marks first and last letter · H hint</span>
     <button type="button" class="btn hintbtn" onclick={hint} disabled={ctx.done || ws.found.length >= total} data-testid="ws-hint">
       💡 Hint{#if ws.hints > 0}<span class="hn" data-testid="ws-hint-count">{ws.hints}</span>{/if}
     </button>
@@ -285,11 +294,11 @@
     display: flex;
     flex-direction: column;
     padding: 0 12px calc(8px + var(--sab));
-    gap: 8px;
+    gap: 6px;
   }
   .banner {
     flex: none;
-    height: 40px;
+    height: 34px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -308,7 +317,7 @@
   .bubble {
     min-width: 64px;
     max-width: 100%;
-    height: 38px;
+    height: 32px;
     padding: 0 18px;
     border-radius: 999px;
     display: flex;
@@ -349,7 +358,7 @@
     justify-content: center;
   }
   .board {
-    --side: max(180px, min(100cqw, calc(100cqh - 124px - var(--rows) * 30px - var(--sab))));
+    --side: max(180px, min(100cqw, calc(100cqh - 95px - var(--rows) * 26px - var(--sab))));
     width: var(--side);
     height: var(--side);
     padding: 6px;
@@ -365,6 +374,7 @@
     cursor: pointer;
     outline: none;
     border-radius: 10px;
+    overflow: visible; /* the hint ring pulses past the outer edge of a border cell */
   }
   .grid:focus-visible {
     outline: 3px solid var(--accent);
@@ -430,21 +440,22 @@
     padding: 0 2px;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-auto-rows: minmax(28px, 42px);
+    grid-auto-rows: minmax(24px, 42px);
     align-content: center;
-    gap: 2px 8px;
+    gap: 2px 6px;
   }
   .word {
     display: flex;
     align-items: center;
-    gap: 6px;
-    min-height: 28px;
-    font-size: 0.88rem;
+    gap: 5px;
+    min-height: 24px;
+    /* shrinks with the longest word so it fits its column: a column is (width - padding - gaps) / 3, less the dot */
+    font-size: clamp(0.7rem, calc(((100cqw - 16px) / 3 - 22px) / (0.74 * var(--maxlen))), 0.88rem);
     font-weight: 650;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.02em;
     color: var(--text);
     border-radius: 8px;
-    padding: 0 4px;
+    padding: 0 2px;
     transition: color 0.25s, opacity 0.25s;
   }
   .txt {
@@ -484,6 +495,18 @@
     justify-content: space-between;
     gap: 12px;
     padding: 0 2px;
+  }
+  .keys {
+    display: none;
+    flex: 1;
+    text-align: center;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  @media (pointer: fine) and (min-width: 700px) {
+    .keys {
+      display: block;
+    }
   }
   .count {
     color: var(--muted);
