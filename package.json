@@ -1,0 +1,38 @@
+{
+  "name": "arcade",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Household puzzle PWA: daily and random puzzles, per-profile saves.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite --config web/vite.config.ts",
+    "dev:server": "bun --watch server/index.ts",
+    "build": "vite build --config web/vite.config.ts",
+    "start": "bun server/index.ts",
+    "test": "vitest run",
+    "test:server": "bun test server",
+    "test:e2e": "playwright test",
+    "check": "tsc -p games/tsconfig.json && tsc -p server/tsconfig.json && tsc -p e2e/tsconfig.json && svelte-check --tsconfig web/tsconfig.json --threshold warning",
+    "budgets": "node scripts/check-budgets.mjs",
+    "icons": "node scripts/make-icons.mjs",
+    "verify": "npm run check && npm test && npm run test:server && npm run build && npm run budgets && npm run test:e2e"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@types/bun": "1.4.5",
+    "@types/node": "24.19.4",
+    "bun": "1.4.5",
+    "hono": "5.0.0",
+    "sharp": "0.35.6",
+    "svelte": "5.60.2",
+    "svelte-check": "4.7.9",
+    "typescript": "6.0.3",
+    "vite": "8.4.2",
+    "vite-plugin-pwa": "2.0.0",
+    "vitest": "5.1.2",
+    "workbox-build": "7.4.1",
+    "workbox-window": "7.4.1"
+  }
+}

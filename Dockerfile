@@ -1,0 +1,31 @@
+# syntax=docker/dockerfile:1
+# --- build: web bundle + bundled server ------------------------------------
+FROM node:24.14.1-alpine AS build
+WORKDIR /src
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY games ./games
+COPY web ./web
+COPY server ./server
+COPY scripts ./scripts
+RUN npm run build \
+ && npx bun build server/index.ts --target bun --outfile out/server.js \
+ && npx bun build server/backup.ts --target bun --outfile out/backup.js
+
+# --- runtime: Bun only, no node_modules --------------------------------------
+FROM oven/bun:1.4.5-alpine
+LABEL org.opencontainers.image.title="arcade" \
+      org.opencontainers.image.description="Household puzzle PWA" \
+      org.opencontainers.image.source="https://github.com/MeshaelR/arcade" \
+      org.opencontainers.image.licenses="MIT"
+WORKDIR /app
+ENV NODE_ENV=production PORT=8080 ARCADE_DB=/data/arcade.sqlite ARCADE_DIST=/app/dist
+COPY --from=build /src/out/server.js /src/out/backup.js ./
+COPY --from=build /src/dist ./dist
+RUN mkdir -p /data && chown 1000:1000 /data
+USER 1000:1000
+VOLUME /data
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
+  CMD ["bun", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+CMD ["bun", "/app/server.js"]

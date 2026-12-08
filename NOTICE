@@ -1,0 +1,17 @@
+arcade
+Copyright (c) 2026 arcade contributors. Licensed under the MIT License (see LICENSE).
+
+Third-party software is used through npm under its own licenses (Svelte, Vite,
+Hono, Bun, Workbox and others); see each package's license in node_modules.
+
+Word lists and licenses
+-----------------------
+Game agents: every word list, clue bank, theme list or other third-party data
+file shipped in a game folder MUST be listed here, one entry per file:
+
+  <file path> - <source name and URL> - <license> - <what was changed>
+
+Content written for this project (recipes, themes, clues) is MIT like the code.
+Never copy lists or clues from commercial puzzle products.
+
+(no data files yet)

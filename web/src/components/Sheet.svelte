@@ -1,0 +1,96 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import type { Snippet } from 'svelte';
+  import { ui } from '../lib/ui.svelte';
+
+  /** Bottom sheet / modal. While open it pauses the game timer (ui.modalCount). */
+  let {
+    open,
+    title = '',
+    onclose,
+    dismissible = true,
+    testid,
+    children,
+  }: { open: boolean; title?: string; onclose?: () => void; dismissible?: boolean; testid?: string; children: Snippet } = $props();
+
+  let el = $state<HTMLDivElement>();
+
+  $effect(() => {
+    if (!open) return;
+    // untrack: `++` reads then writes modalCount, which would make this effect depend on itself.
+    untrack(() => {
+      ui.modalCount++;
+    });
+    return () => {
+      ui.modalCount--;
+    };
+  });
+  $effect(() => {
+    if (open) el?.focus();
+  });
+
+  function keydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && dismissible) {
+      e.stopPropagation();
+      onclose?.();
+    }
+  }
+</script>
+
+{#if open}
+  <button class="backdrop" type="button" tabindex="-1" aria-label="Close" onclick={() => dismissible && onclose?.()}></button>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label={title || 'Dialog'} tabindex="-1" bind:this={el} onkeydown={keydown} data-testid={testid}>
+    <div class="grab" aria-hidden="true"></div>
+    {#if title}<h2>{title}</h2>{/if}
+    {@render children()}
+  </div>
+{/if}
+
+<style>
+  .backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    border: 0;
+    padding: 0;
+    background: rgb(0 0 0 / 0.45);
+    animation: fade 0.15s ease-out;
+  }
+  .sheet {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 41;
+    max-height: 85dvh;
+    overflow-y: auto;
+    background: var(--surface);
+    border-radius: 20px 20px 0 0;
+    padding: 8px 20px calc(20px + var(--sab));
+    box-shadow: var(--shadow);
+    animation: rise 0.2s ease-out;
+    outline: none;
+  }
+  .grab {
+    width: 40px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--border);
+    margin: 4px auto 12px;
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 1.35rem;
+  }
+  @keyframes rise {
+    from {
+      transform: translateY(24px);
+      opacity: 0;
+    }
+  }
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+</style>
