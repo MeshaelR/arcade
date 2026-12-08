@@ -106,6 +106,26 @@ export function toggleMistakes(s: SudokuState): SudokuState {
   return { ...s, sm: !s.sm };
 }
 
+/**
+ * Player cells whose digit repeats in their row, column or box (1 = clash). This is rule-breaking made
+ * visible, not the answer: it reads only the digits on the board, never the solution.
+ */
+export function clashes(p: SudokuPuzzle, s: SudokuState): Uint8Array {
+  const out = new Uint8Array(81);
+  for (let i = 0; i < 81; i++) {
+    if (isGiven(p, i)) continue;
+    const d = s.g.charCodeAt(i) - 48;
+    if (!d) continue;
+    for (const q of PEERS[i]!) {
+      if (digitAt(p, s, q) === d) {
+        out[i] = 1;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
 /** Cells that are not yet right: empty, or holding a wrong digit. */
 export const isOpen = (p: SudokuPuzzle, s: SudokuState, i: number): boolean => !isGiven(p, i) && s.g.charCodeAt(i) !== p.solution.charCodeAt(i);
 

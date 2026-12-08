@@ -28,7 +28,7 @@ describe('generation', () => {
   // Pinned to genVersion 1: if this fails, generate() output changed, so bump genVersion in index.ts
   // (saved games are reused only on a matching genVersion) and re-pin with tools/snap.mjs.
   const PINNED: [number, string, string, string][] = [
-    [1, 'easy', '804000109960000000070290860000050916590607043621030000039026070000000031705000602', '854763129962481357173295864347852916598617243621934785439126578286579431715348692'],
+    [1, 'easy', '002070009007100200090060807081695020706408105050712360604050030005007400200040500', '842573619567189243193264857381695724726438195459712368674851932915327486238946571'],
     [20241, 'medium', '007005632000040050000000001076800245020403070485002310200000000090070000763500100', '847915632612348957539627481376891245921453876485762319254136798198274563763589124'],
     [987654, 'hard', '007100050008050410100080002506800100400000009009003506900070003052060900060002800', '297134658638259417145786392526897134413625789879413526984571263752368941361942875'],
     [31337, 'expert', '200300000006009003370005240009007300700000004003100900032400016600900400000006007', '295314768846729153371865249529647381718593624463182975932478516687951432154236897'],
@@ -40,6 +40,16 @@ describe('generation', () => {
       expect(p.givens).toBe(givens);
       expect(p.solution).toBe(solution);
     }
+  });
+
+  it('one seed gives a different solved grid in every variant, so switching variant never replays an answer', () => {
+    for (const seed of [1, 77, 31415, 48213, 90001, 4294967295]) {
+      const sols = VARIANTS.map((v) => buildPuzzle(seed, v).solution);
+      expect(new Set(sols).size, `seed ${seed}`).toBe(4);
+    }
+    let same = 0;
+    for (let seed = 10000; seed < 10150; seed++) if (buildPuzzle(seed, 'easy').solution === buildPuzzle(seed, 'expert').solution) same++;
+    expect(same).toBe(0);
   });
 
   it('an unknown variant falls back to medium instead of throwing', () => {
@@ -126,6 +136,25 @@ describe('rules', () => {
     const back = R.undo(s);
     expect(back.g).toBe(before.g);
     expect(back.n).toEqual(before.n);
+  });
+
+  it('clashes marks a repeated digit in a unit without reading the solution', () => {
+    let s = fresh();
+    expect(R.clashes(p, s).every((v) => v === 0)).toBe(true);
+    // a digit that equals a given in the same row clashes; the right digit does not
+    const peer = PEERS[blank]!.find((q) => R.isGiven(p, q))!;
+    const dup = R.digitAt(p, s, peer);
+    expect(sol(blank)).not.toBe(dup); // a peer's given is never the solution digit of this cell
+    s = R.placeDigit(p, s, blank, dup);
+    expect(R.clashes(p, s)[blank]).toBe(1);
+    s = R.placeDigit(p, s, blank, sol(blank));
+    expect(R.clashes(p, s)[blank]).toBe(0);
+    // a wrong digit that breaks no rule is not a clash
+    const quiet = Array.from({ length: 81 }, (_, i) => i).find(
+      (i) => !R.isGiven(p, i) && Array.from({ length: 9 }, (_, k) => k + 1).some((d) => d !== sol(i) && PEERS[i]!.every((q) => R.digitAt(p, fresh(), q) !== d)),
+    )!;
+    const d = Array.from({ length: 9 }, (_, k) => k + 1).find((x) => x !== sol(quiet) && PEERS[quiet]!.every((q) => R.digitAt(p, fresh(), q) !== x))!;
+    expect(R.clashes(p, R.placeDigit(p, fresh(), quiet, d))[quiet]).toBe(0);
   });
 
   it('placing the same digit again changes nothing; a note toggles on and off; notes need an empty cell', () => {

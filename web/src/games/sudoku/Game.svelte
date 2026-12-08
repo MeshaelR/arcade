@@ -27,7 +27,11 @@
   const selRow = $derived(selected >= 0 ? Math.floor(selected / 9) : -1);
   const selCol = $derived(selected >= 0 ? selected % 9 : -1);
   const selBox = $derived(selected >= 0 ? 3 * Math.floor(selRow / 3) + Math.floor(selCol / 3) : -1);
+  // The hint button needs to know about cells that are not right yet; the status line must not, or it would check every entry for free.
   const open = $derived(CELLS.reduce((n, i) => n + (R.isOpen(puzzle, st, i) ? 1 : 0), 0));
+  const empty = $derived(CELLS.reduce((n, i) => n + (digits[i] === 0 ? 1 : 0), 0));
+  const clash = $derived(R.clashes(puzzle, st));
+  const fullButWrong = $derived(empty === 0 && !ctx.done);
   const canUndo = $derived(st.u.length > 0);
 
   $effect(() => {
@@ -67,7 +71,11 @@
   function undo() {
     if (ctx.done || !canUndo) return;
     ctx.haptic('tap');
+    // show where the undo landed: select the restored cell and let it pop
+    const i = st.u[st.u.length - 1]![0]! & 127;
     update(R.undo(st));
+    selected = i;
+    popped = i;
   }
 
   function hint() {
@@ -102,6 +110,7 @@
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
     if (e.key.toLowerCase() === 'z') undo();
     else if (e.ctrlKey) return;
+    else if (e.key.toLowerCase() === 'n') notes = !notes;
     else if (e.key === 'ArrowUp') move(-1, 0);
     else if (e.key === 'ArrowDown') move(1, 0);
     else if (e.key === 'ArrowLeft') move(0, -1);
@@ -123,7 +132,8 @@
 
 <svelte:window onkeydown={keydown} />
 
-<div class="sudoku" class:celebrate>
+<!-- A pointer click leaves focus on the button it hit; blur it, so a later Enter or Space cannot press it again. Keyboard activations have detail 0 and keep focus. -->
+<div class="sudoku" class:celebrate role="presentation" onclick={(e) => e.detail > 0 && (document.activeElement as HTMLElement | null)?.blur()}>
   <Board cols={9} gap={0} label="Sudoku grid">
     {#each CELLS as i (i)}
       {@const d = digits[i] ?? 0}
@@ -139,6 +149,7 @@
         class:peer={selected >= 0 && i !== selected && (row === selRow || col === selCol || 3 * Math.floor(row / 3) + Math.floor(col / 3) === selBox)}
         class:same={selDigit !== 0 && d === selDigit && i !== selected}
         class:wrong={st.sm && !given && R.isWrong(puzzle, st, i)}
+        class:clash={clash[i] === 1}
         class:r2={col % 3 === 2 && col !== 8}
         class:b2={row % 3 === 2 && row !== 8}
         class:tl={i === 0}
@@ -166,19 +177,20 @@
     {/each}
   </Board>
 
-  <p class="status" data-testid="sudoku-status" aria-live="polite">
-    {open === 0 ? 'All filled' : `${open} to go`}{#if st.h > 0}<span>{st.h} {st.h === 1 ? 'hint' : 'hints'}</span>{/if}{#if st.x > 0}<span class="bad">{st.x} {st.x === 1 ? 'mistake' : 'mistakes'}</span>{/if}
+  <p class="status" class:alert={fullButWrong} data-testid="sudoku-status" aria-live="polite">
+    {#if fullButWrong}{st.sm ? 'Full board, but not right. Fix the red ones.' : 'Full board, but not right. Try Mistakes.'}{:else}{empty === 0 ? 'All filled' : `${empty} to go`}{/if}{#if st.h > 0}<span>{st.h} {st.h === 1 ? 'hint' : 'hints'}</span>{/if}{#if st.x > 0}<span class="bad">{st.x} {st.x === 1 ? 'mistake' : 'mistakes'}</span>{/if}
   </p>
 
   <div class="tools" role="toolbar" aria-label="Sudoku tools">
     <button type="button" class="tool" disabled={ctx.done || !canUndo} onclick={undo} data-testid="sudoku-undo"><span aria-hidden="true">↶</span> Undo</button>
+    <button type="button" class="tool" class:on={notes} aria-pressed={notes} onclick={() => (notes = !notes)} data-testid="sudoku-notes"><span aria-hidden="true">✎</span> Notes</button>
     <button type="button" class="tool" disabled={ctx.done || open === 0} onclick={hint} data-testid="sudoku-hint"><span aria-hidden="true">💡</span> Hint</button>
     <button type="button" class="tool" class:on={st.sm} aria-pressed={st.sm} disabled={ctx.done} onclick={toggleMistakes} data-testid="sudoku-mistakes">
       <span aria-hidden="true">{st.sm ? '✓' : '○'}</span> Mistakes
     </button>
   </div>
 
-  <NumPad onnum={put} onerase={erase} bind:notes {remaining} disabled={ctx.done} />
+  <NumPad onnum={put} onerase={erase} bind:notes showNotes={false} {remaining} disabled={ctx.done} />
 </div>
 
 <style>
@@ -274,6 +286,10 @@
     color: var(--danger);
     background: color-mix(in srgb, var(--danger) 16%, var(--surface));
   }
+  /* the same digit twice in a unit: a plain rule break, shown whether or not Mistakes is on */
+  .cell.clash {
+    color: var(--danger);
+  }
   .cell.wrong.sel {
     background: color-mix(in srgb, var(--danger) 28%, var(--surface));
   }
@@ -338,6 +354,11 @@
   .status .bad {
     color: var(--danger);
   }
+  .status.alert {
+    display: block;
+    color: var(--danger);
+    font-weight: 600;
+  }
   @media (min-height: 720px) {
     .status {
       display: block;
@@ -346,23 +367,30 @@
 
   .tools {
     display: flex;
-    gap: 6px;
+    gap: 5px;
     padding: 6px 10px 0;
   }
   .tool {
-    flex: 1;
+    flex: 1 1 0;
+    min-width: 0;
     min-height: var(--tap);
+    padding: 0 2px;
     display: inline-flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 1px;
+    line-height: 1.1;
     border: 1px solid var(--border);
     border-radius: 10px;
     background: var(--surface);
     color: var(--text);
     font-weight: 600;
-    font-size: 0.95rem;
+    font-size: 0.8rem;
     touch-action: manipulation;
+  }
+  .tool span {
+    font-size: 1rem;
   }
   .tool:active:not(:disabled) {
     filter: brightness(0.92);

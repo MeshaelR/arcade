@@ -13,7 +13,7 @@ export interface SudokuPuzzle {
   givens: string;
   /** 81 chars, the unique solution. */
   solution: string;
-  /** 0 = the first derived seed matched; otherwise how many retries it took. */
+  /** 0 = the first attempt matched; otherwise how many retries it took. */
   retries: number;
   /** True when no attempt matched the grade within the bound and the closest was kept. */
   fallback: boolean;
@@ -145,7 +145,8 @@ export function buildPuzzle(seed: number, variant: string): SudokuPuzzle {
   let chosen: { givens: Uint8Array; solution: Uint8Array } | null = null;
   let retries = 0;
   for (let k = 0; k < MAX_ATTEMPTS; k++) {
-    const s = k === 0 ? seed >>> 0 : hashSeed(`sudoku|${v}|${seed >>> 0}|${k}`);
+    // The variant is mixed into every attempt, the first included, so one seed never yields the same solved grid in two variants.
+    const s = hashSeed(`sudoku|${v}|${seed >>> 0}|${k}`);
     const a = attempt(s, v);
     if (fitsVariant(a.givens, v)) {
       chosen = a;

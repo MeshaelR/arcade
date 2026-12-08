@@ -116,13 +116,250 @@ export interface LogicResult {
   rank: number;
 }
 
+// Flat lookup tables: the solver runs tens of thousands of times per hard puzzle, so no function calls or nested arrays in its inner loops.
+const ROWOF = Uint8Array.from({ length: 81 }, (_, i) => ROW(i));
+const COLOF = Uint8Array.from({ length: 81 }, (_, i) => COL(i));
+const BOXOF = Uint8Array.from({ length: 81 }, (_, i) => BOX(i));
+const PEER = Uint8Array.from(PEERS.flat());
+
+// Scratch state of one logicSolve call. Module-level so a call allocates nothing; calls never nest.
+const val = new Uint8Array(81);
+const cand = new Uint16Array(81);
+const rows = new Int32Array(9);
+const cols = new Int32Array(9);
+const boxes = new Int32Array(9);
+const pos = new Int32Array(9);
+const rowLines = new Int32Array(9);
+const colLines = new Int32Array(9);
+let empties = 0;
+let dead = false;
+
+function place(i: number, d: number): void {
+  val[i] = d;
+  cand[i] = 0;
+  empties--;
+  const bit = ~(1 << (d - 1));
+  for (let k = i * 20, end = k + 20; k < end; k++) {
+    const p = PEER[k]!;
+    if (val[p] === 0) {
+      cand[p] = cand[p]! & bit;
+      if (cand[p] === 0) dead = true;
+    } else if (val[p] === d) dead = true;
+  }
+}
+
+function singles(): boolean {
+  let any = false;
+  let progress = true;
+  while (progress && !dead) {
+    progress = false;
+    for (let i = 0; i < 81; i++) {
+      const c = cand[i]!;
+      if (c !== 0 && (c & (c - 1)) === 0) {
+        place(i, lowDigit(c));
+        progress = true;
+      }
+    }
+    for (let u = 0; u < 27; u++) {
+      const cells = UNITS[u]!;
+      let once = 0;
+      let twice = 0;
+      for (let k = 0; k < 9; k++) {
+        const c = cand[cells[k]!]!;
+        twice |= once & c;
+        once |= c;
+      }
+      let uniq = once & ~twice;
+      while (uniq) {
+        const bit = uniq & -uniq;
+        uniq ^= bit;
+        for (let k = 0; k < 9; k++) {
+          const cell = cells[k]!;
+          if (cand[cell]! & bit) {
+            place(cell, lowDigit(bit));
+            progress = true;
+            break;
+          }
+        }
+      }
+    }
+    if (progress) any = true;
+  }
+  return any;
+}
+
+const ROW_IN_BOX = [0b000000111, 0b000111000, 0b111000000];
+const COL_IN_BOX = [0b001001001, 0b010010010, 0b100100100];
+
+/** Where each digit can go inside unit `u`: pos[d] has bit k set when the unit's k-th cell may hold digit d+1. */
+function positions(u: number): void {
+  const cells = UNITS[u]!;
+  for (let d = 0; d < 9; d++) pos[d] = 0;
+  for (let k = 0; k < 9; k++) {
+    let c = cand[cells[k]!]!;
+    while (c) {
+      const bit = c & -c;
+      c ^= bit;
+      pos[31 - Math.clz32(bit)]! |= 1 << k;
+    }
+  }
+}
+
+/** Pointing (box -> line) and claiming (line -> box). */
+function locked(): boolean {
+  let changed = false;
+  const strike = (unit: number, keepBox: number, keepLine: number, byBox: boolean, bit: number): void => {
+    for (const t of UNITS[unit]!) {
+      if ((byBox ? BOXOF[t]! === keepBox : (keepLine < 9 ? ROWOF[t]! === keepLine : COLOF[t]! === keepLine - 9)) || !(cand[t]! & bit)) continue;
+      cand[t] = cand[t]! & ~bit;
+      changed = true;
+    }
+  };
+  for (let u = 0; u < 27; u++) {
+    positions(u);
+    for (let d = 0; d < 9; d++) {
+      const m = pos[d]!;
+      if (POP[m]! < 2) continue;
+      const bit = 1 << d;
+      if (u >= 18) {
+        const box = u - 18;
+        for (let i = 0; i < 3; i++) {
+          if ((m & ~ROW_IN_BOX[i]!) === 0) strike(3 * ((box / 3) | 0) + i, box, 0, true, bit);
+          if ((m & ~COL_IN_BOX[i]!) === 0) strike(9 + 3 * (box % 3) + i, box, 0, true, bit);
+        }
+      } else if (u < 9) {
+        for (let i = 0; i < 3; i++) if ((m & ~(0b111 << (3 * i))) === 0) strike(18 + 3 * ((u / 3) | 0) + i, 0, u, false, bit);
+      } else {
+        for (let i = 0; i < 3; i++) if ((m & ~(0b111 << (3 * i))) === 0) strike(18 + 3 * i + (((u - 9) / 3) | 0), 0, u, false, bit);
+      }
+    }
+  }
+  return changed;
+}
+
+function nakedPairs(): boolean {
+  let changed = false;
+  for (let u = 0; u < 27; u++) {
+    const cells = UNITS[u]!;
+    for (let a = 0; a < 8; a++) {
+      const ca = cand[cells[a]!]!;
+      if (POP[ca] !== 2) continue;
+      for (let b = a + 1; b < 9; b++) {
+        if (cand[cells[b]!] !== ca) continue;
+        for (let k = 0; k < 9; k++) {
+          if (k === a || k === b) continue;
+          const t = cells[k]!;
+          if (cand[t]! & ca) ((cand[t] = cand[t]! & ~ca), (changed = true));
+        }
+      }
+    }
+  }
+  return changed;
+}
+
+function hiddenPairs(): boolean {
+  let changed = false;
+  for (let u = 0; u < 27; u++) {
+    const cells = UNITS[u]!;
+    positions(u);
+    for (let a = 0; a < 8; a++) {
+      if (POP[pos[a]!] !== 2) continue;
+      for (let b = a + 1; b < 9; b++) {
+        if (pos[b] !== pos[a]) continue;
+        const pair = (1 << a) | (1 << b);
+        for (let k = 0; k < 9; k++) {
+          if (!(pos[a]! & (1 << k))) continue;
+          const t = cells[k]!;
+          if (cand[t]! & ~pair) ((cand[t] = cand[t]! & pair), (changed = true));
+        }
+      }
+    }
+  }
+  return changed;
+}
+
+function nakedTriples(): boolean {
+  let changed = false;
+  for (let u = 0; u < 27; u++) {
+    const cells = UNITS[u]!;
+    for (let a = 0; a < 7; a++) {
+      const ca = cand[cells[a]!]!;
+      if (ca === 0 || POP[ca]! > 3) continue;
+      for (let b = a + 1; b < 8; b++) {
+        const cb = cand[cells[b]!]!;
+        if (cb === 0 || POP[cb]! > 3) continue;
+        const ab = ca | cb;
+        if (POP[ab]! > 3) continue;
+        for (let c = b + 1; c < 9; c++) {
+          const cc = cand[cells[c]!]!;
+          if (cc === 0 || POP[cc]! > 3) continue;
+          const m = ab | cc;
+          if (POP[m] !== 3) continue;
+          for (let k = 0; k < 9; k++) {
+            if (k === a || k === b || k === c) continue;
+            const t = cells[k]!;
+            if (cand[t]! & m) ((cand[t] = cand[t]! & ~m), (changed = true));
+          }
+        }
+      }
+    }
+  }
+  return changed;
+}
+
+function xwing(): boolean {
+  let changed = false;
+  for (let d = 0; d < 9; d++) {
+    const bit = 1 << d;
+    // lineMasks(bit) reads the board as it is now; the column pass must see what the row pass removed
+    lineMasks(bit);
+    for (const byRow of [true, false]) {
+      const ln = byRow ? rowLines : colLines;
+      let didChange = false;
+      for (let l1 = 0; l1 < 8; l1++) {
+        if (POP[ln[l1]!] !== 2) continue;
+        for (let l2 = l1 + 1; l2 < 9; l2++) {
+          if (ln[l2] !== ln[l1]) continue;
+          for (let k = 0; k < 9; k++) {
+            if (!(ln[l1]! & (1 << k))) continue;
+            for (let l = 0; l < 9; l++) {
+              if (l === l1 || l === l2) continue;
+              const cell = byRow ? l * 9 + k : k * 9 + l;
+              if (cand[cell]! & bit) ((cand[cell] = cand[cell]! & ~bit), (didChange = true));
+            }
+          }
+        }
+      }
+      if (didChange) {
+        changed = true;
+        if (byRow) lineMasks(bit);
+      }
+    }
+  }
+  return changed;
+}
+
+/** For one digit: rowLines[r] has bit c set when (r, c) may hold it; colLines[c] has bit r set likewise. */
+function lineMasks(bit: number): void {
+  for (let l = 0; l < 9; l++) {
+    rowLines[l] = 0;
+    colLines[l] = 0;
+  }
+  for (let cell = 0; cell < 81; cell++) {
+    if (!(cand[cell]! & bit)) continue;
+    rowLines[ROWOF[cell]!]! |= 1 << COLOF[cell]!;
+    colLines[COLOF[cell]!]! |= 1 << ROWOF[cell]!;
+  }
+}
+
 export function logicSolve(grid: ArrayLike<number>, maxRank: number): LogicResult {
-  const val = new Uint8Array(81);
-  const cand = new Uint16Array(81);
-  const rows = new Int32Array(9);
-  const cols = new Int32Array(9);
-  const boxes = new Int32Array(9);
-  let empties = 0;
+  val.fill(0);
+  cand.fill(0);
+  rows.fill(0);
+  cols.fill(0);
+  boxes.fill(0);
+  empties = 0;
+  dead = false;
   for (let i = 0; i < 81; i++) {
     const d = grid[i] ?? 0;
     if (d === 0) {
@@ -131,216 +368,11 @@ export function logicSolve(grid: ArrayLike<number>, maxRank: number): LogicResul
     }
     val[i] = d;
     const bit = 1 << (d - 1);
-    rows[ROW(i)]! |= bit;
-    cols[COL(i)]! |= bit;
-    boxes[BOX(i)]! |= bit;
+    rows[ROWOF[i]!]! |= bit;
+    cols[COLOF[i]!]! |= bit;
+    boxes[BOXOF[i]!]! |= bit;
   }
-  for (let i = 0; i < 81; i++) if (val[i] === 0) cand[i] = ~(rows[ROW(i)]! | cols[COL(i)]! | boxes[BOX(i)]!) & 511;
-
-  let dead = false;
-  const place = (i: number, d: number): void => {
-    val[i] = d;
-    cand[i] = 0;
-    empties--;
-    const bit = ~(1 << (d - 1));
-    for (const p of PEERS[i]!) {
-      if (val[p] === 0) {
-        cand[p] = cand[p]! & bit;
-        if (cand[p] === 0) dead = true;
-      } else if (val[p] === d) dead = true;
-    }
-  };
-
-  const singles = (): boolean => {
-    let any = false;
-    let progress = true;
-    while (progress && !dead) {
-      progress = false;
-      for (let i = 0; i < 81; i++) {
-        const c = cand[i]!;
-        if (c !== 0 && (c & (c - 1)) === 0) {
-          place(i, lowDigit(c));
-          progress = true;
-        }
-      }
-      for (let u = 0; u < 27; u++) {
-        const cells = UNITS[u]!;
-        let once = 0;
-        let twice = 0;
-        for (let k = 0; k < 9; k++) {
-          const c = cand[cells[k]!]!;
-          twice |= once & c;
-          once |= c;
-        }
-        let uniq = once & ~twice;
-        while (uniq) {
-          const bit = uniq & -uniq;
-          uniq ^= bit;
-          for (let k = 0; k < 9; k++) {
-            const cell = cells[k]!;
-            if (cand[cell]! & bit) {
-              place(cell, lowDigit(bit));
-              progress = true;
-              break;
-            }
-          }
-        }
-      }
-      if (progress) any = true;
-    }
-    return any;
-  };
-
-  /** Pointing (box -> line) and claiming (line -> box). */
-  const locked = (): boolean => {
-    let changed = false;
-    for (let u = 0; u < 27; u++) {
-      const cells = UNITS[u]!;
-      for (let d = 0; d < 9; d++) {
-        const bit = 1 << d;
-        let n = 0;
-        let r = -1;
-        let c = -1;
-        let b = -1;
-        let sameR = true;
-        let sameC = true;
-        let sameB = true;
-        for (let k = 0; k < 9; k++) {
-          const cell = cells[k]!;
-          if (!(cand[cell]! & bit)) continue;
-          n++;
-          if (n === 1) {
-            r = ROW(cell);
-            c = COL(cell);
-            b = BOX(cell);
-          } else {
-            if (ROW(cell) !== r) sameR = false;
-            if (COL(cell) !== c) sameC = false;
-            if (BOX(cell) !== b) sameB = false;
-          }
-        }
-        if (n < 2) continue;
-        if (u >= 18) {
-          if (sameR) for (const t of UNITS[r]!) if (BOX(t) !== u - 18 && cand[t]! & bit) ((cand[t] = cand[t]! & ~bit), (changed = true));
-          if (sameC) for (const t of UNITS[9 + c]!) if (BOX(t) !== u - 18 && cand[t]! & bit) ((cand[t] = cand[t]! & ~bit), (changed = true));
-        } else if (sameB) {
-          for (const t of UNITS[18 + b]!) {
-            const inUnit = u < 9 ? ROW(t) === u : COL(t) === u - 9;
-            if (!inUnit && cand[t]! & bit) ((cand[t] = cand[t]! & ~bit), (changed = true));
-          }
-        }
-      }
-    }
-    return changed;
-  };
-
-  const nakedPairs = (): boolean => {
-    let changed = false;
-    for (let u = 0; u < 27; u++) {
-      const cells = UNITS[u]!;
-      for (let a = 0; a < 8; a++) {
-        const ca = cand[cells[a]!]!;
-        if (POP[ca] !== 2) continue;
-        for (let b = a + 1; b < 9; b++) {
-          if (cand[cells[b]!] !== ca) continue;
-          for (let k = 0; k < 9; k++) {
-            if (k === a || k === b) continue;
-            const t = cells[k]!;
-            if (cand[t]! & ca) ((cand[t] = cand[t]! & ~ca), (changed = true));
-          }
-        }
-      }
-    }
-    return changed;
-  };
-
-  const hiddenPairs = (): boolean => {
-    let changed = false;
-    const pos = new Int32Array(9);
-    for (let u = 0; u < 27; u++) {
-      const cells = UNITS[u]!;
-      pos.fill(0);
-      for (let k = 0; k < 9; k++) {
-        const c = cand[cells[k]!]!;
-        for (let d = 0; d < 9; d++) if (c & (1 << d)) pos[d]! |= 1 << k;
-      }
-      for (let a = 0; a < 8; a++) {
-        if (POP[pos[a]!] !== 2) continue;
-        for (let b = a + 1; b < 9; b++) {
-          if (pos[b] !== pos[a]) continue;
-          const pair = (1 << a) | (1 << b);
-          for (let k = 0; k < 9; k++) {
-            if (!(pos[a]! & (1 << k))) continue;
-            const t = cells[k]!;
-            if (cand[t]! & ~pair) ((cand[t] = cand[t]! & pair), (changed = true));
-          }
-        }
-      }
-    }
-    return changed;
-  };
-
-  const nakedTriples = (): boolean => {
-    let changed = false;
-    for (let u = 0; u < 27; u++) {
-      const cells = UNITS[u]!;
-      for (let a = 0; a < 7; a++) {
-        const ca = cand[cells[a]!]!;
-        if (ca === 0 || POP[ca]! > 3) continue;
-        for (let b = a + 1; b < 8; b++) {
-          const cb = cand[cells[b]!]!;
-          if (cb === 0 || POP[cb]! > 3) continue;
-          const ab = ca | cb;
-          if (POP[ab]! > 3) continue;
-          for (let c = b + 1; c < 9; c++) {
-            const cc = cand[cells[c]!]!;
-            if (cc === 0 || POP[cc]! > 3) continue;
-            const m = ab | cc;
-            if (POP[m] !== 3) continue;
-            for (let k = 0; k < 9; k++) {
-              if (k === a || k === b || k === c) continue;
-              const t = cells[k]!;
-              if (cand[t]! & m) ((cand[t] = cand[t]! & ~m), (changed = true));
-            }
-          }
-        }
-      }
-    }
-    return changed;
-  };
-
-  const xwing = (): boolean => {
-    let changed = false;
-    const lines = new Int32Array(9);
-    for (let d = 0; d < 9; d++) {
-      const bit = 1 << d;
-      for (const byRow of [true, false]) {
-        for (let l = 0; l < 9; l++) {
-          let m = 0;
-          for (let k = 0; k < 9; k++) {
-            const cell = byRow ? l * 9 + k : k * 9 + l;
-            if (cand[cell]! & bit) m |= 1 << k;
-          }
-          lines[l] = m;
-        }
-        for (let l1 = 0; l1 < 8; l1++) {
-          if (POP[lines[l1]!] !== 2) continue;
-          for (let l2 = l1 + 1; l2 < 9; l2++) {
-            if (lines[l2] !== lines[l1]) continue;
-            for (let k = 0; k < 9; k++) {
-              if (!(lines[l1]! & (1 << k))) continue;
-              for (let l = 0; l < 9; l++) {
-                if (l === l1 || l === l2) continue;
-                const cell = byRow ? l * 9 + k : k * 9 + l;
-                if (cand[cell]! & bit) ((cand[cell] = cand[cell]! & ~bit), (changed = true));
-              }
-            }
-          }
-        }
-      }
-    }
-    return changed;
-  };
+  for (let i = 0; i < 81; i++) if (val[i] === 0) cand[i] = ~(rows[ROWOF[i]!]! | cols[COLOF[i]!]! | boxes[BOXOF[i]!]!) & 511;
 
   let rank = 1;
   for (;;) {
