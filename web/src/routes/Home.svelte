@@ -126,6 +126,8 @@
           </a>
           {#if g.kind === 'puzzle'}
             <button type="button" class="rnd" onclick={() => randomPuzzle(g)} data-testid={`random-${g.id}`}>🎲 Random</button>
+          {:else}
+            <span class="rnd note">♾ Play any time</span>
           {/if}
         </div>
       {/each}
@@ -242,6 +244,13 @@
     background: var(--surface-2);
     font-size: 0.9rem;
     font-weight: 600;
+  }
+  .rnd.note {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    font-weight: 500;
   }
   .cont {
     display: flex;

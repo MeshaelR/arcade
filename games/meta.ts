@@ -15,7 +15,7 @@ import { meta as spider } from './spider/meta';
 import { meta as demo } from './demo/meta';
 
 /** Everything the server validates against, fixture games included. */
-export const ALL_GAME_META: readonly GameMeta[] = [guess, wordsearch, alchemy, crossword, sudoku, mystery, klondike, spider, demo];
+export const ALL_GAME_META: readonly GameMeta[] = [guess, crossword, wordsearch, sudoku, mystery, klondike, spider, alchemy, demo];
 export const ALL_GAME_IDS: readonly string[] = ALL_GAME_META.map((m) => m.id);
 /** The games people see: Home tiles skip `hidden` fixtures. */
 export const GAME_META: readonly GameMeta[] = ALL_GAME_META.filter((m) => !m.hidden);

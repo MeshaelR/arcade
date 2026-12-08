@@ -6,7 +6,7 @@ const SEEDS = Array.from({ length: 50 }, (_, i) => (i * 7919 + 10000) % 90000 + 
 
 describe('meta', () => {
   it('lists the eight games with unique ids', () => {
-    expect(GAME_IDS).toEqual(['guess', 'wordsearch', 'alchemy', 'crossword', 'sudoku', 'mystery', 'klondike', 'spider']);
+    expect(GAME_IDS).toEqual(['guess', 'crossword', 'wordsearch', 'sudoku', 'mystery', 'klondike', 'spider', 'alchemy']);
     expect(new Set(GAME_IDS).size).toBe(GAME_IDS.length);
   });
   it.each(ALL_GAME_META.map((m) => [m.id, m] as const))('%s meta is well formed', (_id, m) => {
