@@ -14,4 +14,11 @@ file shipped in a game folder MUST be listed here, one entry per file:
 Content written for this project (recipes, themes, clues) is MIT like the code.
 Never copy lists or clues from commercial puzzle products.
 
-(no data files yet)
+data-src/enable1.txt - ENABLE word list, https://raw.githubusercontent.com/dolph/dictionary/master/enable1.txt - public domain - unchanged
+data-src/freq.txt - FrequencyWords by Hermit Dave (OpenSubtitles 2018), https://github.com/hermitdave/FrequencyWords - CC BY-SA 4.0 (content; repo code is MIT) - top 60,000 rows of content/2018/en/en_full.txt, reformatted to word<TAB>count
+data-src/offensive.txt - written for this project - MIT - n/a
+data-src/common-3-5.txt - derived by data-src/derive.mjs from the three files above - CC BY-SA 4.0 (carries ranks from freq.txt) - ENABLE words of 3-5 letters in the top 25,000 by frequency, minus the blocklist
+
+data-src/ is source data and is not shipped in the app or the Docker image.
+A game that ships frequency counts or ranks from freq.txt ships CC BY-SA 4.0
+data and must credit Hermit Dave / OpenSubtitles and say so here.
