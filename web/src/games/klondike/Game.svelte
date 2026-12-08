@@ -9,6 +9,7 @@
   import { toast } from '../../lib/toast.svelte';
   import { RANK_LABEL, SUIT_GLYPH, cardName, colX, geometry, layoutCards } from './layout';
   import type { Pos } from './layout';
+  import { ui } from '../../lib/ui.svelte';
 
   let { puzzle, state: gs, update, ctx }: GameProps<KPuzzle, KState> = $props();
 
@@ -309,6 +310,7 @@
 
   // ---- keyboard -----------------------------------------------------------------------------------------
   function key(e: KeyboardEvent): void {
+    if (ui.modalCount > 0) return; // a sheet is open: Ctrl+Z must not undo behind it either
     if (e.ctrlKey || e.metaKey || e.altKey) {
       if ((e.key === 'z' || e.key === 'Z') && !e.altKey) {
         e.preventDefault();
@@ -316,7 +318,6 @@
       }
       return;
     }
-    if (document.querySelector('[role="dialog"]')) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'SELECT' || tag === 'INPUT') return;
     const k = e.key.toLowerCase();

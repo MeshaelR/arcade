@@ -1,12 +1,17 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { registerSW } from 'virtual:pwa-register';
+  import { profile } from '../lib/profile.svelte';
   import { currentRoute } from '../lib/router.svelte';
   import { toast } from '../lib/toast.svelte';
   import { ui } from '../lib/ui.svelte';
 
   let updateSW: ((reload?: boolean) => Promise<void>) | undefined;
   let hidden = $state(false);
+  /** Another tab accepted the update while a puzzle was open here: reload once the player is off the puzzle. */
+  let reloadPending = $state(false);
+  /** The first-visit "Ready to play offline" waits for Home, so it never covers a puzzle's buttons. */
+  let offlineReady = $state(false);
 
   onMount(() => {
     ui.applyUpdate = () => void updateSW?.(true);
@@ -16,7 +21,12 @@
         ui.needRefresh = true;
       },
       onOfflineReady() {
-        toast('Ready to play offline');
+        offlineReady = true;
+      },
+      // The new worker took over (this tab or another one pressed Update). Never swap the page under a puzzle in progress.
+      onNeedReload() {
+        if (currentRoute().name === 'play') reloadPending = true;
+        else location.reload();
       },
       onRegisteredSW(_url, reg) {
         // Look for a new version when the app comes back to the foreground and hourly. Never auto-applied.
@@ -27,11 +37,21 @@
     });
   });
 
-  // "Later" hides the bar for now; it comes back each time the player lands on Home (never on a puzzle).
+  // "Later" hides the bar for now; it comes back each time the player lands on Home.
   $effect(() => {
     if (currentRoute().name === 'home') hidden = false;
   });
-  const visible = $derived(ui.needRefresh && !hidden);
+  $effect(() => {
+    if (reloadPending && currentRoute().name !== 'play') location.reload();
+  });
+  $effect(() => {
+    if (offlineReady && profile.current && currentRoute().name === 'home') {
+      offlineReady = false;
+      toast('Ready to play offline');
+    }
+  });
+  // Never while a puzzle is open: the bar would push the board down about 56 px and turn an in-flight tap into a tap on another cell.
+  const visible = $derived(ui.needRefresh && !hidden && currentRoute().name !== 'play');
   // The bar pads for the notch itself, so the header below it must not (see --sat-hdr).
   $effect(() => {
     document.documentElement.classList.toggle('has-update-bar', visible);

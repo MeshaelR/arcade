@@ -5,6 +5,7 @@
   import type { GameProps } from '../../../../games/core/types';
   import Sheet from '../../components/Sheet.svelte';
   import { toast } from '../../lib/toast.svelte';
+  import { ui } from '../../lib/ui.svelte';
 
   let { puzzle, state: gs, update, ctx }: GameProps<AlibiPuzzle, AlibiState> = $props();
 
@@ -120,7 +121,7 @@
   }
 
   function windowKey(e: KeyboardEvent) {
-    if (accuseOpen || e.defaultPrevented) return;
+    if (ui.modalCount > 0 || accuseOpen || e.defaultPrevented) return;
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       doUndo();

@@ -2,7 +2,8 @@
   import { onMount } from 'svelte';
   import AppHeader from '../components/AppHeader.svelte';
   import { api, ApiError } from '../lib/api';
-  import { cacheProfiles, chooseProfile, profile } from '../lib/profile.svelte';
+  import Sheet from '../components/Sheet.svelte';
+  import { cacheProfiles, chooseProfile, forgetProfile, profile } from '../lib/profile.svelte';
   import type { Profile } from '../lib/profile.svelte';
   import { navigate } from '../lib/router.svelte';
   import { useProfile } from '../lib/session.svelte';
@@ -15,6 +16,11 @@
   let offline = $state(false);
   let name = $state('');
   let adding = $state(false);
+  /** The profile whose Rename / Remove sheet is open, and which step it is on. */
+  let managing = $state<Profile | null>(null);
+  let confirmRemove = $state(false);
+  let renameTo = $state('');
+  let busy = $state(false);
 
   onMount(async () => {
     try {
@@ -31,6 +37,54 @@
     chooseProfile(p);
     useProfile(p);
     if (!gate) navigate('/', { replace: true });
+  }
+
+  function manage(p: Profile) {
+    managing = p;
+    renameTo = p.name;
+    confirmRemove = false;
+  }
+  const failMsg = (err: unknown, fallback: string) =>
+    err instanceof ApiError && err.status === 0 ? 'You need a connection for that' : err instanceof Error ? err.message : fallback;
+
+  async function rename(e: Event) {
+    e.preventDefault();
+    const p = managing;
+    const n = renameTo.trim();
+    if (!p || !n || busy || n === p.name) return;
+    busy = true;
+    try {
+      const got = await api.renamePlayer(p.id, n);
+      cacheProfiles(profile.list.map((x) => (x.id === got.id ? { id: got.id, name: got.name } : x)));
+      managing = null;
+    } catch (err) {
+      toast(err instanceof ApiError && err.code === 'name_taken' ? 'Someone already has that name' : failMsg(err, 'Could not rename'));
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function remove() {
+    const p = managing;
+    if (!p || busy) return;
+    busy = true;
+    try {
+      try {
+        await api.removePlayer(p.id);
+      } catch (err) {
+        if (!(err instanceof ApiError && err.status === 404)) throw err; // already gone: the list below is what is wrong
+      }
+      const wasMe = profile.current?.id === p.id;
+      forgetProfile(p.id);
+      cacheProfiles(profile.list);
+      if (wasMe) useProfile(null);
+      managing = null;
+      toast(`${p.name} was removed`);
+    } catch (err) {
+      toast(failMsg(err, 'Could not remove'));
+    } finally {
+      busy = false;
+    }
   }
 
   async function add(e: Event) {
@@ -65,10 +119,11 @@
     {#each profile.list as p (p.id)}
       <li>
         <button type="button" class="who" class:current={profile.current?.id === p.id} onclick={() => pick(p)} data-testid={`profile-${p.name}`}>
-          <span class="ini">{p.name.slice(0, 1).toUpperCase()}</span>
+          <span class="ini">{Array.from(p.name)[0]?.toUpperCase()}</span>
           <span class="nm">{p.name}</span>
           {#if profile.current?.id === p.id}<span class="chk">✓</span>{/if}
         </button>
+        <button type="button" class="more" aria-label={`Rename or remove ${p.name}`} onclick={() => manage(p)} data-testid={`manage-${p.name}`}>⋯</button>
       </li>
     {/each}
   </ul>
@@ -86,6 +141,31 @@
   </form>
 </div>
 
+<Sheet open={managing !== null} title={managing?.name ?? ''} onclose={() => (managing = null)} testid="manage-sheet">
+  {#if managing}
+    {#if !confirmRemove}
+      <form class="rename" onsubmit={rename}>
+        <label for="rename-to">Name</label>
+        <div class="row">
+          <input id="rename-to" type="text" maxlength="20" autocomplete="off" bind:value={renameTo} data-testid="rename-to" />
+          <button type="submit" class="btn primary" disabled={!renameTo.trim() || renameTo.trim() === managing.name || busy} data-testid="rename-save">Save</button>
+        </div>
+      </form>
+      <div class="actions">
+        <button type="button" class="btn block danger" onclick={() => (confirmRemove = true)} data-testid="remove-start">Remove this name…</button>
+      </div>
+    {:else}
+      <p class="warn" data-testid="remove-warning">
+        Remove <strong>{managing.name}</strong>? Their results, streaks and saved puzzles are deleted for everyone and cannot be brought back.
+      </p>
+      <div class="actions">
+        <button type="button" class="btn block danger" onclick={remove} disabled={busy} data-testid="remove-confirm">Remove {managing.name}</button>
+        <button type="button" class="btn block" onclick={() => (confirmRemove = false)}>Keep</button>
+      </div>
+    {/if}
+  {/if}
+</Sheet>
+
 <style>
   .list {
     list-style: none;
@@ -95,7 +175,22 @@
     flex-direction: column;
     gap: 8px;
   }
+  li {
+    display: flex;
+    gap: 6px;
+  }
+  .more {
+    flex: none;
+    width: 56px;
+    border-radius: var(--radius);
+    border: 2px solid var(--border);
+    background: var(--surface);
+    font-size: 1.4rem;
+    color: var(--muted);
+  }
   .who {
+    flex: 1;
+    min-width: 0;
     width: 100%;
     min-height: 56px;
     display: flex;
@@ -145,6 +240,24 @@
     border-radius: var(--radius);
     border: 1px solid var(--border);
     background: var(--surface);
+  }
+  .rename label {
+    display: block;
+    font-weight: 700;
+    margin-bottom: 6px;
+  }
+  .actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .warn {
+    margin: 0 0 4px;
+  }
+  .danger {
+    color: var(--danger);
+    border-color: var(--danger);
   }
   .muted {
     color: var(--muted);

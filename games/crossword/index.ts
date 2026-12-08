@@ -6,7 +6,7 @@ import { initialState, isComplete, progress, validState } from './play';
 import type { CwPuzzle, CwState } from './types';
 
 /** Bump when a seed's grid or clues change (the word list, patterns, fill budget, clue pick) or CwState changes shape. */
-const GEN_VERSION = 2;
+const GEN_VERSION = 3;
 
 function clock(ms: number): string {
   const t = Math.max(0, Math.round(ms / 1000));
@@ -22,7 +22,6 @@ const game: GameLogic<CwPuzzle, CwState> = {
   isComplete,
   score: (p, s) => ({ solved: isComplete(p, s), moves: s.moves, hints: s.hints }),
   share(p, s, ctx: ShareCtx) {
-    const when = ctx.mode === 'daily' ? ctx.day : `#${ctx.seed}`;
     const hints = s.hints === 0 ? 'No hints' : s.hints === 1 ? '1 hint' : `${s.hints} hints`;
     const rows: string[] = [];
     for (let r = 0; r < SIZE; r++) {
@@ -33,7 +32,7 @@ const game: GameLogic<CwPuzzle, CwState> = {
       }
       rows.push(line);
     }
-    return `${meta.name} ${when} — ${clock(ctx.timeMs)}\n${hints}${isComplete(p, s) ? `\n${rows.join('\n')}` : ''}`;
+    return `${clock(ctx.timeMs)} · ${hints}${isComplete(p, s) ? `\n${rows.join('\n')}` : ''}`;
   },
   summary(p, s) {
     const { right, total } = progress(p, s);

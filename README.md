@@ -33,8 +33,14 @@ On demand: `docker exec <ctr> bun /app/backup.js /data/manual.sqlite` (or `bun s
 Restore: stop the server, copy a backup over `/data/arcade.sqlite`, delete `arcade.sqlite-wal` and `-shm`, start.
 Devices re-sync from the server, so a lost phone loses nothing; and if the server is restored from an older copy, each device
 re-registers its profile under the same id and re-sends its saves and unsent results.
+Devices notice a restored server by the `x-arcade-latest` header on `GET /api/progress`: a cursor newer than it means the server went back in time.
+Profiles can be renamed or removed from Who's playing (the three-dot button). Removing deletes that profile's saves, results and streaks
+for everyone and is final; a restore from an older backup would bring a removed profile back.
 
-## How to add a game (the games exist as stubs; replace them)
+## Licence notices
+The image serves `/LICENSE.txt`, `/NOTICE.txt` and `/THIRD-PARTY-LICENSES.txt` (also linked from About), and carries `LICENSE` and `NOTICE` in `/app`.
+
+## How to add a game
 A game agent edits ONLY these files. Never edit `games/core/*`, `games/meta.ts`, `web/src/games/registry.ts`,
 `web/src/lib`, `web/src/components`, `server/`. (A brand-new ninth game also needs one line in `games/meta.ts` and in `registry.ts`.)
 1. `games/<id>/meta.ts`: name, icon, `variants` (>= 1), `dailyVariant`, blurb. Static, no imports beyond the type.

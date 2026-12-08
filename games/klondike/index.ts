@@ -6,8 +6,6 @@ import { meta } from './meta';
 import { foundTotal, initialKState, isWon, wellFormed } from './rules';
 import type { KPuzzle, KState } from './rules';
 
-const label = (variant: string): string => meta.variants.find((v) => v.id === variant)?.label ?? variant;
-
 function clock(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(s / 3600);
@@ -33,7 +31,7 @@ const logic: GameLogic<KPuzzle, KState> = {
   validate: (p, s): s is KState => wellFormed(p, s),
   isComplete: (_p, s) => isWon(s),
   score: (_p, s) => ({ solved: isWon(s), moves: s.moves, hints: s.hints }),
-  share: (p, s, ctx) => `Klondike ${label(p.variant)} ${ctx.mode === 'daily' ? ctx.day : `#${ctx.seed}`} — ${clock(ctx.timeMs)}, ${s.moves} moves`,
+  share: (_p, s, ctx) => `${clock(ctx.timeMs)}, ${s.moves} moves`,
   summary: (_p, s) => `${foundTotal(s)}/52`,
 };
 

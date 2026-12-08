@@ -333,8 +333,8 @@ describe('board rules', () => {
   it('share text', () => {
     const solved = { ...freshState(p), solved: true, wrong: [0, 1] };
     const ctx = { mode: 'daily' as const, day: '2026-12-08', seed: 1, variant: 'normal', timeMs: 187_000 };
-    expect(game.share(p, solved, ctx)).toBe('Alibi normal 2026-12-08 — solved in 3:07, 2 wrong accusations');
-    expect(game.share(p, { ...solved, wrong: [] }, { ...ctx, mode: 'random', seed: 48213 })).toBe('Alibi normal #48213 — solved in 3:07, 0 wrong accusations');
+    expect(game.share(p, solved, ctx)).toBe('Solved in 3:07, 2 wrong accusations');
+    expect(game.share(p, { ...solved, wrong: [] }, { ...ctx, mode: 'random', seed: 48213 })).toBe('Solved in 3:07, 0 wrong accusations');
     expect(game.share(p, { ...solved, wrong: [2] }, ctx)).toContain('1 wrong accusation');
     expect(game.share(p, { ...freshState(p), wrong: [0, 1, 2] }, ctx)).toContain('unsolved');
   });

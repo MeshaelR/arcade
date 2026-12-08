@@ -73,7 +73,10 @@ export function computeStreak(solvedDays: ReadonlySet<string>, date: string, fai
 }
 
 async function readJson(c: Context, maxBytes: number): Promise<{ ok: true; value: unknown } | { ok: false; res: Response }> {
-  const fail = (status: 400 | 413, error: string) => ({ ok: false as const, res: c.json({ error }, status) });
+  const fail = (status: 400 | 413, error: string) => ({
+    ok: false as const,
+    res: c.json({ error, code: status === 413 ? 'too_large' : 'invalid' }, status),
+  });
   const len = Number(c.req.header('content-length') ?? '0');
   if (len > maxBytes) return fail(413, 'body too large');
   let text: string;
@@ -97,6 +100,12 @@ interface SaveRow {
   received_at: string;
 }
 const PAGE = 200;
+
+/**
+ * A 400 that names its reason: this server refusing this exact payload. The client keeps such a row for good
+ * (`invalid`, `too_large`) and retries anything else, so a 404/401/403 from a proxy in front of the API never strands a result.
+ */
+const invalid = (c: Context, error: string) => c.json({ error, code: 'invalid' }, 400);
 
 /** 409 + code: the client re-registers the profile (same id) and re-sends instead of dropping anything. */
 const unknownPlayer = (c: Context, prefix = '') => c.json({ error: `${prefix}unknown player`, code: 'unknown_player' }, 409);
@@ -135,15 +144,19 @@ export function createApp(opts: AppOptions): Hono {
     c.json(db.query<{ id: string; name: string }, []>('SELECT id, name FROM players ORDER BY created_at, name').all()),
   );
 
+  const wasRemoved = db.query<{ id: string }, [string]>('SELECT id FROM removed_players WHERE id = ?');
+
   app.post('/api/players', async (c) => {
     const body = await readJson(c, 1024);
     if (!body.ok) return body.res;
     const raw = (typeof body.value === 'object' && body.value !== null ? body.value : {}) as Record<string, unknown>;
     const parsed = normalizeName(raw.name);
-    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    if (!parsed.ok) return invalid(c, parsed.error);
     const { name, key } = parsed.value;
     // Optional id: a device whose server lost its database re-registers its profile under the id it already holds.
-    if (raw.id !== undefined && (typeof raw.id !== 'string' || !/^[a-z0-9]{10}$/.test(raw.id))) return c.json({ error: 'bad id' }, 400);
+    if (raw.id !== undefined && (typeof raw.id !== 'string' || !/^[a-z0-9]{10}$/.test(raw.id))) return invalid(c, 'bad id');
+    // A removed profile stays removed: a phone that still holds it must not bring it back by re-registering.
+    if (typeof raw.id === 'string' && wasRemoved.get(raw.id)) return c.json({ error: 'this profile was removed', code: 'removed' }, 410);
     const existing = db.query<{ id: string; name: string }, [string]>('SELECT id, name FROM players WHERE name_key = ?').get(key);
     if (existing) return c.json(existing);
     if (typeof raw.id === 'string' && hasPlayer(raw.id)) return c.json({ error: 'id taken' }, 409);
@@ -160,6 +173,35 @@ export function createApp(opts: AppOptions): Hono {
     return c.json({ id, name });
   });
 
+  app.patch('/api/players/:id', async (c) => {
+    const id = c.req.param('id');
+    const body = await readJson(c, 1024);
+    if (!body.ok) return body.res;
+    const raw = (typeof body.value === 'object' && body.value !== null ? body.value : {}) as Record<string, unknown>;
+    const parsed = normalizeName(raw.name);
+    if (!parsed.ok) return invalid(c, parsed.error);
+    if (!hasPlayer(id)) return c.json({ error: 'unknown player', code: 'unknown_player' }, 404);
+    const { name, key } = parsed.value;
+    const clash = db.query<{ id: string }, [string, string]>('SELECT id FROM players WHERE name_key = ? AND id <> ?').get(key, id);
+    if (clash) return c.json({ error: 'that name is taken', code: 'name_taken' }, 409);
+    db.run('UPDATE players SET name = ?, name_key = ? WHERE id = ?', [name, key, id]);
+    return c.json({ id, name });
+  });
+
+  // Removes the profile with its saves and results (a typo, a guest). Tombstoned, so a device that still holds the id cannot resurrect it.
+  app.delete('/api/players/:id', (c) => {
+    const id = c.req.param('id');
+    if (!/^[a-z0-9]{4,32}$/.test(id)) return invalid(c, 'bad id');
+    if (!hasPlayer(id)) return c.json({ error: 'unknown player', code: 'unknown_player' }, 404);
+    db.transaction(() => {
+      db.run('DELETE FROM progress WHERE player = ?', [id]);
+      db.run('DELETE FROM results WHERE player = ?', [id]);
+      db.run('DELETE FROM players WHERE id = ?', [id]);
+      db.run('INSERT OR IGNORE INTO removed_players(id, removed_at) VALUES (?,?)', [id, new Date(now()).toISOString()]);
+    })();
+    return c.json({ ok: true });
+  });
+
   // ---- results ----
   const insertResult = db.query(
     `INSERT OR IGNORE INTO results(id, player, game, mode, variant, seed, gen_version, day, solved, time_ms, moves, hints, completed_at, received_at)
@@ -171,12 +213,12 @@ export function createApp(opts: AppOptions): Hono {
     const body = await readJson(c, MAX_RESULTS_BYTES);
     if (!body.ok) return body.res;
     const raw = body.value;
-    if (!Array.isArray(raw)) return c.json({ error: 'body must be an array' }, 400);
-    if (raw.length > MAX_RESULTS_BATCH) return c.json({ error: `at most ${MAX_RESULTS_BATCH} results per request` }, 400);
+    if (!Array.isArray(raw)) return invalid(c, 'body must be an array');
+    if (raw.length > MAX_RESULTS_BATCH) return invalid(c, `at most ${MAX_RESULTS_BATCH} results per request`);
     const items: ResultIn[] = [];
     for (let i = 0; i < raw.length; i++) {
       const p = parseResult(raw[i], now());
-      if (!p.ok) return c.json({ error: `result ${i}: ${p.error}` }, 400);
+      if (!p.ok) return invalid(c, `result ${i}: ${p.error}`);
       if (!hasPlayer(p.value.player)) return unknownPlayer(c, `result ${i}: `);
       items.push(p.value);
     }
@@ -199,7 +241,7 @@ export function createApp(opts: AppOptions): Hono {
   // ---- board ----
   app.get('/api/board', (c) => {
     const date = c.req.query('date');
-    if (!isDay(date)) return c.json({ error: 'date must be YYYY-MM-DD' }, 400);
+    if (!isDay(date)) return invalid(c, 'date must be YYYY-MM-DD');
     const players = db.query<{ id: string; name: string }, []>('SELECT id, name FROM players ORDER BY created_at, name').all();
 
     const today = new Map<string, { solved: boolean; timeMs: number; moves: number; hints: number }>();
@@ -260,18 +302,22 @@ export function createApp(opts: AppOptions): Hono {
   });
 
   // ---- progress ----
+  const latestReceived = db.query<{ m: string | null }, [string]>('SELECT MAX(received_at) AS m FROM progress WHERE player = ?');
   app.get('/api/progress', (c) => {
     const player = c.req.query('player') ?? '';
-    if (!/^[a-z0-9]{4,32}$/.test(player)) return c.json({ error: 'bad player' }, 400);
+    if (!/^[a-z0-9]{4,32}$/.test(player)) return invalid(c, 'bad player');
     if (!hasPlayer(player)) return unknownPlayer(c);
     const since = c.req.query('since');
-    if (since !== undefined && since !== '' && !/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(since)) return c.json({ error: 'bad since' }, 400);
+    if (since !== undefined && since !== '' && !/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(since)) return invalid(c, 'bad since');
     // Pages of PAGE rows, oldest first; the client repeats from the last receivedAt until a short page comes back.
     const rows = db
       .query<SaveRow, [string, string, number]>(
         'SELECT key, payload_json, updated_at, received_at FROM progress WHERE player = ? AND received_at >= ? ORDER BY received_at, key LIMIT ?',
       )
       .all(player, since || '', PAGE);
+    // The newest receivedAt this player has on the server. A device whose pull cursor is LATER than this knows the
+    // server went back in time (restored from a backup) and sends everything again.
+    c.header('x-arcade-latest', latestReceived.get(player)?.m ?? '');
     return c.json(rows.map(rowOut));
   });
 
@@ -283,20 +329,20 @@ export function createApp(opts: AppOptions): Hono {
   app.put('/api/progress/:key', async (c) => {
     const key = c.req.param('key');
     const pk = parseProgressKey(key);
-    if (!pk) return c.json({ error: 'bad key' }, 400);
+    if (!pk) return invalid(c, 'bad key');
     const body = await readJson(c, MAX_PROGRESS_BYTES);
     if (!body.ok) return body.res;
     const p = parseProgressBody(body.value, pk, now());
-    if (!p.ok) return c.json({ error: p.error }, 400);
+    if (!p.ok) return invalid(c, p.error);
     const { player, payload, updatedAt } = p.value;
     if (!hasPlayer(player)) return unknownPlayer(c);
     let json: string;
     try {
       json = JSON.stringify(payload);
     } catch {
-      return c.json({ error: 'payload is not serialisable' }, 400);
+      return invalid(c, 'payload is not serialisable');
     }
-    if (json.length > (pk.kind === 'sandbox' ? MAX_PROGRESS_BYTES : MAX_DATED_PROGRESS_BYTES)) return c.json({ error: 'payload too large' }, 413);
+    if (json.length > (pk.kind === 'sandbox' ? MAX_PROGRESS_BYTES : MAX_DATED_PROGRESS_BYTES)) return c.json({ error: 'payload too large', code: 'too_large' }, 413);
     const winner = db.transaction(() => {
       const cur = selectSave.get(player, key);
       if (cur) {

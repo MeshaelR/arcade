@@ -29,6 +29,6 @@
     <m.default />
   {/await}
 {:else}
-  <NotFound />
+  <NotFound badLink={route.name === 'notfound' && route.badLink === true} />
 {/if}
 <Toast />

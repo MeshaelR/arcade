@@ -91,10 +91,10 @@ describe('state', () => {
     expect(COLS).toBe(10);
   });
 
-  it('share line names the variant, the day or seed, the time and the moves', () => {
+  it('share line carries the time and the moves (the shell adds the name, variant, day or seed)', () => {
     const t = { ...s, moves: 143 };
-    expect(logic.share(p, t, { mode: 'daily', day: '2026-12-08', seed: 1, variant: 's2', timeMs: 754_000 })).toBe('Spider 2 suits 2026-12-08 — 12:34, 143 moves');
-    expect(logic.share(p, t, { mode: 'random', seed: 48213, variant: 's2', timeMs: 59_000 })).toBe('Spider 2 suits #48213 — 0:59, 143 moves');
+    expect(logic.share(p, t, { mode: 'daily', day: '2026-12-08', seed: 1, variant: 's2', timeMs: 754_000 })).toBe('12:34, 143 moves');
+    expect(logic.share(p, t, { mode: 'random', seed: 48213, variant: 's2', timeMs: 59_000 })).toBe('0:59, 143 moves');
   });
 });
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import bank from './clues.json' with { type: 'json' };
 import { dailySeed } from '../core/daily';
 import game from './index';
 import { bankSize, clueOf, sameRoot } from './generate';
@@ -139,8 +140,8 @@ describe('generation', () => {
     expect(grids.size).toBeGreaterThanOrEqual(335);
     expect(top[1]).toBeLessThanOrEqual(55);
   });
-  it('pins three seeds to genVersion 2', () => {
-    expect(game.genVersion).toBe(2);
+  it('pins three seeds to genVersion 3', () => {
+    expect(game.genVersion).toBe(3);
     // The grid depends on the word list (the clue bank's keys): after rebuilding the bank run `vitest -u` and bump genVersion if players had saves.
     const view = (seed: number) => {
       const p = gen(seed);
@@ -343,12 +344,70 @@ describe('play rules', () => {
   it('state stays tiny', () => {
     expect(JSON.stringify(solve(fresh())).length).toBeLessThan(300);
   });
-  it('share carries the day or seed, the time and the hint count', () => {
+  it('share carries the time and the hint count (the shell adds the day or seed)', () => {
     const s = solve({ ...fresh(), hints: 0 });
-    expect(game.share(p, s, { mode: 'daily', day: '2026-12-08', seed: 1, variant: 'mini', timeMs: 161_000 })).toMatch(/^Mini Crossword 2026-12-08 — 2:41\nNo hints\n/);
-    expect(game.share(p, { ...s, hints: 3 }, { mode: 'random', seed: 48213, variant: 'mini', timeMs: 59_000 })).toMatch(/^Mini Crossword #48213 — 0:59\n3 hints\n/);
-    expect(game.share(p, { ...s, hints: 1 }, { mode: 'random', seed: 5, variant: 'mini', timeMs: 5000 })).toContain('\n1 hint\n');
+    expect(game.share(p, s, { mode: 'daily', day: '2026-12-08', seed: 1, variant: 'mini', timeMs: 161_000 })).toMatch(/^2:41 · No hints\n/);
+    expect(game.share(p, { ...s, hints: 3 }, { mode: 'random', seed: 48213, variant: 'mini', timeMs: 59_000 })).toMatch(/^0:59 · 3 hints\n/);
+    expect(game.share(p, { ...s, hints: 1 }, { mode: 'random', seed: 5, variant: 'mini', timeMs: 5000 })).toContain(' · 1 hint\n');
     const rev = play.reveal(p, play.selectEntry(p, fresh(), 0), 'letter').state;
     expect(game.share(p, solve(rev), { mode: 'random', seed: 5, variant: 'mini', timeMs: 5000 })).toContain('🟨');
+  });
+});
+
+describe('clue bank', () => {
+  const BANK = bank as unknown as Record<string, string[]>;
+  const entries = Object.entries(BANK);
+
+  /** Crude stem: one plain suffix off, then a silent e (seals/sealed -> seal, bone/bony/bones -> bon). */
+  const SUFFIXES = ['ing', 'ly', 'es', 'ed', 'er', 's', 'y'];
+  function stem(word: string): string {
+    let w = word.toLowerCase();
+    for (const suf of SUFFIXES) {
+      if (w.endsWith(suf) && w.length - suf.length >= 2) {
+        w = w.slice(0, -suf.length);
+        break;
+      }
+    }
+    return w.length > 2 && w.endsWith('e') ? w.slice(0, -1) : w;
+  }
+
+  it('every word has two clues of 1-45 characters', () => {
+    for (const [w, clues] of entries) {
+      expect(clues, w).toHaveLength(2);
+      for (const c of clues) expect(c.length > 0 && c.length <= 45, `${w}: ${c}`).toBe(true);
+    }
+  });
+
+  it('no clue uses a word with the same stem as its answer (Sealed marks for SEALS, fish bones for BONY)', () => {
+    const bad: string[] = [];
+    for (const [w, clues] of entries) {
+      for (const c of clues) {
+        for (const token of c.toLowerCase().match(/[a-z]+/g) ?? []) if (token.length >= 3 && stem(token) === stem(w)) bad.push(`${w}: ${c}`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('a word and its own inflection never share a clue (CAN / CANS: "Is able to")', () => {
+    const bad: string[] = [];
+    for (const [a, ca] of entries) {
+      for (const [b, cb] of entries) {
+        if (a < b && (sameRoot(a, b) || sameRoot(b, a) || stem(a) === stem(b)) && ca.some((c) => cb.includes(c))) bad.push(`${a}/${b}`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('no clue text belongs to two different answers', () => {
+    const owner = new Map<string, string>();
+    const bad: string[] = [];
+    for (const [w, clues] of entries) {
+      for (const c of clues) {
+        const other = owner.get(c.toLowerCase());
+        if (other !== undefined) bad.push(`${JSON.stringify(c)}: ${other}/${w}`);
+        owner.set(c.toLowerCase(), w);
+      }
+    }
+    expect(bad).toEqual([]);
   });
 });

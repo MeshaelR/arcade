@@ -28,7 +28,7 @@ const alchemy: GameLogic<AlchemyPuzzle, AlchemyState> = {
       .reverse()
       .map((i) => ELEMENTS[i]!.emoji)
       .join('');
-    return `Alchemy ⚗️ ${n}/${p.total}${n >= p.total ? ' ✓' : ''}\n${recent}\n${movesOf(s)} pairs tried, ${s.hints} hint${s.hints === 1 ? '' : 's'}`;
+    return `${n}/${p.total}${n >= p.total ? ' ✓' : ''}\n${recent}\n${movesOf(s)} pairs tried, ${s.hints} hint${s.hints === 1 ? '' : 's'}`;
   },
   summary: (p, s) => `${s.found.length}/${p.total}`,
 };

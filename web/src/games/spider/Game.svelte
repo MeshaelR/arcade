@@ -6,6 +6,7 @@
   import type { Action, SpiderState } from '../../../../games/spider/rules';
   import { Hinter } from '../../../../games/spider/solver';
   import { GLYPHS, PAD, RANKS, RANK_NAMES, SUIT_NAMES, layout } from './layout';
+  import { ui } from '../../lib/ui.svelte';
 
   let { puzzle, state: bd, update, ctx }: GameProps<SpiderPuzzle, SpiderState> = $props();
 
@@ -353,7 +354,7 @@
     if (ctx.done || e.altKey) return;
     const el = e.target as HTMLElement | null;
     if (el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA')) return;
-    if (document.querySelector('[role="dialog"]')) return;
+    if (ui.modalCount > 0) return;
     const k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && k === 'z') {
       e.preventDefault();

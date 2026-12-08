@@ -1,6 +1,9 @@
+import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  // The svelte plugin only compiles the runes modules (*.svelte.ts) that the sync tests import; no component is rendered.
+  plugins: [svelte()],
   test: {
     include: ['games/**/*.test.ts', 'web/src/**/*.test.ts'],
     environment: 'node',

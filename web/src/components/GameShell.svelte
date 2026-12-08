@@ -30,6 +30,15 @@
   type AnyLogic = GameLogic<unknown, unknown>;
   /** How long opening a puzzle waits for the first server sync, so a second device sees the other one's progress. */
   const SYNC_WAIT_MS = 1800;
+  /** After a wait ran out, opens skip it for this long: the server is unreachable or slow, and waiting again only stalls. */
+  const SLOW_SERVER_MS = 60_000;
+  const FRESH_SYNC_MS = 5000;
+  function shouldWaitForSync(neverOpenedHere: boolean): boolean {
+    if (!navigator.onLine || neverOpenedHere) return false;
+    if (Date.now() < syncState.slowUntil) return false;
+    if (syncState.lastError) return false; // the last attempt failed and none has succeeded since
+    return !syncState.lastOkAt || Date.now() - Date.parse(syncState.lastOkAt) > FRESH_SYNC_MS;
+  }
   const EPOCH = '1970-01-01T00:00:00.000Z';
 
   let phase = $state<'loading' | 'ready' | 'error'>('loading');
@@ -45,6 +54,13 @@
   let infoOpen = $state(false);
   let doneOpen = $state(false);
   let hidden = $state(typeof document !== 'undefined' && document.hidden);
+  /**
+   * A phone turned on its side (about 844 x 390): the boards would shrink to a dot matrix, and iOS ignores the manifest's
+   * orientation lock. The game stays mounted but hidden, the timer waits, and a notice asks for the phone to be turned back.
+   * The aspect-ratio clause keeps a portrait phone whose on-screen keyboard shrinks the viewport out of this.
+   */
+  const SIDEWAYS = '(orientation: landscape) and (max-height: 480px) and (min-aspect-ratio: 3/2)';
+  let sideways = $state(typeof matchMedia === 'function' && matchMedia(SIDEWAYS).matches);
   let stats = $state({ timeMs: 0, moves: 0, hints: 0 });
 
   let logic: AnyLogic | null = null;
@@ -147,8 +163,16 @@
       session = s;
       puzzle = logic.generate(plan.seed, plan.variant);
       // Ask the server first (briefly), so a second device or a fresh install opens the real state, not an empty one.
-      if (navigator.onLine) await Promise.race([s.saves.sync(), new Promise((r) => setTimeout(r, SYNC_WAIT_MS))]);
-      const saved = await s.saves.get(plan.key);
+      // Only when the wait can pay off: not when the server just failed to answer (a phone away from home, where every
+      // open would stall), not when a sync has just succeeded, and not for a random puzzle this device has never opened.
+      let saved = await s.saves.get(plan.key);
+      if (shouldWaitForSync(mode === 'random' && !saved)) {
+        const answered = await Promise.race([s.saves.sync().then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), SYNC_WAIT_MS))]);
+        if (!answered) syncState.slowUntil = Date.now() + SLOW_SERVER_MS;
+        saved = await s.saves.get(plan.key);
+      } else if (navigator.onLine && !syncState.syncing) {
+        void s.saves.sync(); // in the background: the adoptNewer effect brings in anything newer while the puzzle is untouched
+      }
       gstate = logic.initialState(puzzle);
       timer = new GameTimer(0);
       if (saved && usable(saved)) {
@@ -268,11 +292,18 @@
     void afterResult();
   }
 
+  /**
+   * One shape for every game: the shell writes the first line (icon, name, variant when the game has several, day or
+   * seed) and the link; the game writes only the body. Dailies carry the link too, so whoever reads the text can play.
+   */
   function shareBody(): string {
     const l = logic!;
-    let text = l.share(puzzle, gstate, { mode, day: plan.day, seed: plan.seed, variant: plan.variant, timeMs: stats.timeMs });
-    if (mode === 'random') text += `\n${linkFor(plan.seed, plan.variant)}`;
-    return text;
+    const body = l.share(puzzle, gstate, { mode, day: plan.day, seed: plan.seed, variant: plan.variant, timeMs: stats.timeMs });
+    const variantLabel = meta.variants.length > 1 ? meta.variants.find((v) => v.id === plan.variant)?.label : undefined;
+    const when = mode === 'daily' ? plan.day : mode === 'random' ? `#${plan.seed}` : undefined;
+    const head = [`${meta.icon} ${meta.name}`, variantLabel, when].filter((x): x is string => !!x).join(' · ');
+    const link = mode === 'random' ? linkFor(plan.seed, plan.variant) : location.origin + playHref(plan.game);
+    return [head, body, link].join(String.fromCharCode(10));
   }
   const linkFor = (seed: number, variant: string) => location.origin + playHref(plan.game, { seed, variant });
 
@@ -298,7 +329,7 @@
   // Timer: runs only while visible, no modal is open, and the puzzle is live.
   $effect(() => {
     if (phase !== 'ready' || done) return;
-    if (hidden || ui.modalCount > 0) timer.pause();
+    if (hidden || sideways || ui.modalCount > 0) timer.pause();
     else timer.resume();
   });
 
@@ -318,9 +349,13 @@
       timer.pause();
       if (moved && !done) void persist();
     };
+    const mq = matchMedia(SIDEWAYS);
+    const turned = () => (sideways = mq.matches);
+    mq.addEventListener('change', turned);
     document.addEventListener('visibilitychange', vis);
     window.addEventListener('pagehide', pagehide);
     return () => {
+      mq.removeEventListener('change', turned);
       clearInterval(tick);
       clearTimeout(doneTimer);
       document.removeEventListener('visibilitychange', vis);
@@ -358,13 +393,20 @@
   {/if}
   {#if done && phase === 'ready'}
     <div class="sub result" data-testid="result-bar">
-      <span>{solved ? '✓ Solved' : 'Finished'} · {fmtTime(stats.timeMs)}</span>
+      <span>{solved ? '✓ Solved' : 'Missed'} · {fmtTime(stats.timeMs)}</span>
       <span class="spacer"></span>
       <button type="button" class="chip" onclick={() => (doneOpen = true)} data-testid="show-result">Result</button>
     </div>
   {/if}
 
-  <main class="stage" aria-busy={phase === 'loading'}>
+  <main class="stage" class:sideways aria-busy={phase === 'loading'}>
+    {#if sideways}
+      <div class="turn" role="status" data-testid="turn-upright">
+        <span class="turn-icon" aria-hidden="true">↻</span>
+        <p><strong>Turn your phone upright</strong></p>
+        <p class="muted">The puzzle waits here, and the clock is paused.</p>
+      </div>
+    {/if}
     {#if phase === 'loading'}
       <p class="note">Loading…</p>
     {:else if phase === 'error'}
@@ -407,7 +449,7 @@
   </div>
 </Sheet>
 
-<Sheet open={doneOpen} title={solved ? 'Solved!' : 'Finished'} onclose={() => (doneOpen = false)} testid="done-sheet">
+<Sheet open={doneOpen} title={solved ? 'Solved!' : 'Missed'} onclose={() => (doneOpen = false)} testid="done-sheet">
   <dl class="stats">
     <div><dt>Time</dt><dd data-testid="done-time">{fmtTime(stats.timeMs)}</dd></div>
     <div><dt>Moves</dt><dd>{stats.moves}</dd></div>
@@ -500,6 +542,26 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+  /* sideways: the game (and its loading/error notes) stay mounted but out of sight; only the notice shows */
+  .stage.sideways > :global(*:not(.turn)) {
+    display: none;
+  }
+  .turn {
+    margin: auto;
+    padding: 12px 24px;
+    text-align: center;
+  }
+  .turn p {
+    margin: 4px 0;
+  }
+  .turn-icon {
+    display: block;
+    font-size: 2.4rem;
+    line-height: 1.1;
+  }
+  .muted {
+    color: var(--muted);
   }
   .note {
     margin: auto;

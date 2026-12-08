@@ -90,7 +90,7 @@ test('three wrong accusations close the case and reveal the answer', async ({ pa
     if (k < 2) await expect(page.getByTestId('strikes')).toHaveAttribute('aria-label', `${k + 1} of 3 wrong accusations`);
   }
   await expect(page.getByTestId('done-sheet')).toBeVisible();
-  await expect(page.getByTestId('done-sheet')).toContainText('Finished');
+  await expect(page.getByTestId('done-sheet')).toContainText('Missed');
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('epilogue')).toContainText('Case closed');
   await expect(page.getByTestId('epilogue')).toContainText(`${puzzle.suspects[puzzle.culprit]!.name} did it`);

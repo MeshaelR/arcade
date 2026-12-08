@@ -38,6 +38,8 @@ jobs:
 
   image:
     needs: verify
+    # a manual run on a feature branch still verifies, but never publishes a tag that looks like a main build
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -60,6 +62,7 @@ jobs:
           images: ghcr.io/meshaelr/arcade
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.licenses=MIT AND CC-BY-SA-4.0
       - uses: docker/build-push-action@v7.4.0
         with:
           context: .

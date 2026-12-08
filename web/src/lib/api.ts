@@ -13,7 +13,7 @@ export class ApiError extends Error {
   }
 }
 
-async function req<T>(path: string, init: RequestInit = {}, timeoutMs = 8000): Promise<T> {
+async function reqFull<T>(path: string, init: RequestInit = {}, timeoutMs = 8000): Promise<{ body: T; headers: Headers }> {
   let res: Response;
   try {
     res = await fetch(path, { ...init, signal: init.keepalive ? undefined : AbortSignal.timeout(timeoutMs) });
@@ -33,11 +33,12 @@ async function req<T>(path: string, init: RequestInit = {}, timeoutMs = 8000): P
     throw new ApiError(res.status, msg, code);
   }
   try {
-    return (await res.json()) as T;
+    return { body: (await res.json()) as T, headers: res.headers };
   } catch {
-    throw new ApiError(0, 'bad response');
+    throw new ApiError(0, 'bad response'); // a 200 that is not JSON (a captive portal, a proxy's error page) is retryable
   }
 }
+const req = async <T>(path: string, init: RequestInit = {}, timeoutMs = 8000): Promise<T> => (await reqFull<T>(path, init, timeoutMs)).body;
 
 const json = (method: string, body: unknown, extra: RequestInit = {}): RequestInit => ({
   method,
@@ -50,23 +51,30 @@ export const api = {
   players: () => req<{ id: string; name: string }[]>('/api/players'),
   /** `id` re-registers an existing profile (a server that lost its database) under the id the device already holds. */
   createPlayer: (name: string, id?: string) => req<{ id: string; name: string }>('/api/players', json('POST', id ? { name, id } : { name })),
+  renamePlayer: (id: string, name: string) => req<{ id: string; name: string }>(`/api/players/${encodeURIComponent(id)}`, json('PATCH', { name })),
+  removePlayer: (id: string) => req<{ ok: true }>(`/api/players/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   board: (date: string) => req<BoardData>(`/api/board?date=${encodeURIComponent(date)}`),
-  /** All rows changed since `since`, walking the server's 200-row pages by receivedAt. */
-  pull: async (player: string, since?: string): Promise<ProgressRow[]> => {
-    const out: ProgressRow[] = [];
+  /**
+   * All rows changed since `since`, walking the server's 200-row pages by receivedAt. `latest` is the newest
+   * receivedAt the server holds for this player ('' when none; undefined from a server that does not say).
+   */
+  pull: async (player: string, since?: string): Promise<{ rows: ProgressRow[]; latest: string | undefined }> => {
+    const rows: ProgressRow[] = [];
+    let latest: string | undefined;
     let cursor = since;
     for (let i = 0; i < 100; i++) {
-      const page = await req<ProgressRow[]>(
+      const { body: page, headers } = await reqFull<ProgressRow[]>(
         `/api/progress?player=${encodeURIComponent(player)}${cursor ? `&since=${encodeURIComponent(cursor)}` : ''}`,
         {},
         15000,
       );
-      out.push(...page);
+      if (i === 0) latest = headers.get('x-arcade-latest') ?? undefined;
+      rows.push(...page);
       const last = page[page.length - 1]?.receivedAt;
       if (page.length < PAGE || !last || last === cursor) break;
       cursor = last;
     }
-    return out;
+    return { rows, latest };
   },
   put: (player: string, key: string, payload: unknown, updatedAt: string) =>
     req<ProgressRow>(`/api/progress/${encodeURIComponent(key)}`, json('PUT', { player, payload, updatedAt })),
@@ -86,6 +94,12 @@ export const api = {
 };
 
 export const isUnknownPlayer = (e: unknown): boolean => e instanceof ApiError && e.code === 'unknown_player';
-/** A 4xx the server will never accept on retry (bad shape, too large). Not: timeouts, rate limits, unknown player. */
+/**
+ * This server, and no one in front of it, refusing this exact payload for good: a 400 or 413 that names its
+ * reason. A 401/403/404 from a proxy (a route missing mid-deploy, an allow-list, forward-auth), a plain-text or HTML
+ * body, a timeout or a 5xx is the NETWORK being unhappy, and the payload is retried later.
+ */
 export const isPermanentRejection = (e: unknown): boolean =>
-  e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429 && e.code !== 'unknown_player';
+  e instanceof ApiError && ((e.status === 400 && e.code === 'invalid') || (e.status === 413 && e.code === 'too_large'));
+/** The profile was deleted on the server on purpose; this device must not bring it back. */
+export const isRemovedPlayer = (e: unknown): boolean => e instanceof ApiError && e.status === 410 && e.code === 'removed';

@@ -7,6 +7,7 @@
   import type { AlchemyState } from '../../../../games/alchemy/engine';
   import type { GameProps } from '../../../../games/core/types';
   import Sheet from '../../components/Sheet.svelte';
+  import { ui } from '../../lib/ui.svelte';
 
   let { puzzle, state: st, update, ctx }: GameProps<AlchemyPuzzle, AlchemyState> = $props();
 
@@ -195,7 +196,7 @@
 
   /** Desktop: typing anywhere searches, Escape empties the tray. Never while a sheet is open. */
   function onWindowKey(e: KeyboardEvent): void {
-    if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('[role="dialog"]')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || ui.modalCount > 0) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
     if (e.key === 'Escape') {

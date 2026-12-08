@@ -41,14 +41,12 @@ const game: GameLogic<AlibiPuzzle, AlibiState> = {
   isComplete: (_p, s) => s.solved || s.wrong.length >= MAX_WRONG,
   score: (_p, s) => ({ solved: s.solved, moves: s.moves, hints: s.hints + s.wrong.length }),
   share(p, s, ctx: ShareCtx) {
-    const when = ctx.mode === 'daily' && ctx.day ? ctx.day : `#${ctx.seed}`;
-    const head = `Alibi ${ctx.variant} ${when}`;
     const w = s.wrong.length;
     const wrong = `${w} wrong accusation${w === 1 ? '' : 's'}`;
     const hints = s.hints > 0 ? `, ${s.hints} hint${s.hints === 1 ? '' : 's'}` : '';
-    if (s.solved) return `${head} — solved in ${fmt(ctx.timeMs)}, ${wrong}${hints}`;
-    if (closedUnsolved(s)) return `${head} — case closed unsolved, ${wrong}${hints}`;
-    return `${head} — still investigating after ${fmt(ctx.timeMs)}, ${wrong}${hints}`;
+    if (s.solved) return `Solved in ${fmt(ctx.timeMs)}, ${wrong}${hints}`;
+    if (closedUnsolved(s)) return `Case closed unsolved, ${wrong}${hints}`;
+    return `Still investigating after ${fmt(ctx.timeMs)}, ${wrong}${hints}`;
   },
   summary: (p, s) => (s.solved ? 'solved' : closedUnsolved(s) ? 'unsolved' : `${ticks(s)}/${p.n * p.cats.length}`),
 };

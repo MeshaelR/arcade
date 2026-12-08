@@ -9,7 +9,7 @@ files at build/authoring time and ship only the result.
 | --- | --- | --- | --- |
 | `enable1.txt` | ENABLE word list, 172,823 lowercase words, one per line | https://raw.githubusercontent.com/dolph/dictionary/master/enable1.txt (ENABLE2K by Alan Beale et al.) | Public domain |
 | `freq.txt` | Top 60,000 English words by frequency, `word<TAB>count`, most frequent first | https://github.com/hermitdave/FrequencyWords, `content/2018/en/en_full.txt` (first 60,000 lines; built from OpenSubtitles 2018) | **CC BY-SA 4.0** (content; the repo's code is MIT) |
-| `offensive.txt` | Blocklist of slurs, profanity, sexual and drug terms, and words unpleasant in a family game, with inflections (482 entries) | Written for this project | MIT, like the code |
+| `blocklist.txt` | Words the generators must never produce by accident (slurs, profanity, sexual and drug terms, words unpleasant in a family game, and a few words better kept out of random letter noise), with inflections (482 entries). Being listed does not mean a word is offensive; see the header of the file. | Written for this project | MIT, like the code |
 | `common-3-5.txt` | Derived: `word<TAB>frequency rank` | `node data-src/derive.mjs` | Derived from the above; the frequency ranks come from CC BY-SA data (see below) |
 
 ## Licence note on freq.txt (CC BY-SA)
@@ -38,5 +38,5 @@ are not filtered: it contains names, contractions and non-words, which
 
 `derive.mjs` takes the first 25,000 rows of `freq.txt` (rank = line number),
 keeps words of 3 to 5 letters that are in `enable1.txt` and not in
-`offensive.txt`, and writes `word<TAB>rank`. Run `node data-src/derive.mjs` to
+`blocklist.txt`, and writes `word<TAB>rank`. Run `node data-src/derive.mjs` to
 regenerate it (Node 24, no dependencies).

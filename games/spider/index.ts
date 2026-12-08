@@ -77,9 +77,7 @@ const logic: GameLogic<SpiderPuzzle, SpiderState> = {
   score: (_p, s): Score => ({ solved: isWon(s), moves: s.moves, hints: s.hints }),
 
   share(p, s, ctx: ShareCtx) {
-    const label = meta.variants.find((v) => v.id === p.variant)?.label ?? p.variant;
-    const which = ctx.mode === 'daily' && ctx.day ? ctx.day : `#${ctx.seed}`;
-    return `Spider ${label} ${which} — ${fmt(ctx.timeMs)}, ${s.moves} moves`;
+    return `${fmt(ctx.timeMs)}, ${s.moves} moves`;
   },
 
   summary: (_p, s) => `${s.found.length}/8`,

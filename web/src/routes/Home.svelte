@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ALL_GAME_META, GAME_META } from '../../../games/meta';
+  import { ALL_GAME_META, GAME_META, getMeta } from '../../../games/meta';
   import type { GameMeta } from '../../../games/core/types';
   import Avatar from '../components/Avatar.svelte';
   import AppHeader from '../components/AppHeader.svelte';
@@ -59,26 +59,39 @@
     return p.solved === false ? { text: 'Missed', cls: 'miss' } : { text: `✓ ${fmtTime(p.elapsedMs)}`, cls: 'ok' };
   }
 
+  // The viewer's own column first, then the others in the order they joined: on a phone "you" is never off-screen.
+  const columns = $derived(
+    board.data ? [...board.data.players].sort((a, b) => Number(b.id === profile.current?.id) - Number(a.id === profile.current?.id)) : [],
+  );
+
   const streakOf = (id: string) => mine?.games[id]?.streak ?? 0;
 
-  const cont = $derived(
-    saves
-      .filter(({ key, payload }) => {
-        if (payload.done) return false;
-        const [game, kind] = key.split(':');
-        if (!games.some((m) => m.id === game)) return false;
-        return kind === 'sandbox' || kind === 'random' || key === dailyKey(game!, day);
-      })
-      .sort((a, b) => Date.parse(b.payload.updatedAt) - Date.parse(a.payload.updatedAt))
-      .slice(0, 4)
-      .map(({ key, payload }) => {
-        const [game, kind] = key.split(':') as [string, string];
-        const m = games.find((g) => g.id === game)!;
-        const href = kind === 'random' ? playHref(game, { seed: payload.seed, variant: payload.variant }) : playHref(game);
-        const label = kind === 'daily' ? 'Daily' : kind === 'random' ? `#${payload.seed}` : (payload.summary ?? 'Sandbox');
-        return { key, m, href, label };
-      }),
-  );
+  /** Random puzzles stay on the Continue row for this long after the last move, and only the latest few. */
+  const RANDOM_CHIP_MS = 7 * 86_400_000;
+  const RANDOM_CHIPS = 3;
+  const touched = (p: SavePayload): number => Date.parse(p.updatedAt);
+
+  // Today's unfinished dailies first (they are the point of the app), then the last few random puzzles. Alchemy is a
+  // sandbox that is never done and already has its own tile, so it never appears here.
+  const cont = $derived.by(() => {
+    const open = saves
+      .map(({ key, payload }) => ({ key, payload, game: key.split(':')[0]!, kind: key.split(':')[1]! }))
+      .filter((s) => !s.payload.done && games.some((m) => m.id === s.game) && getMeta(s.game)?.kind === 'puzzle');
+    const newest = (a: { payload: SavePayload }, b: { payload: SavePayload }) => touched(b.payload) - touched(a.payload);
+    const dailies = open.filter((s) => s.key === dailyKey(s.game, day)).sort(newest);
+    const cutoff = Date.now() - RANDOM_CHIP_MS;
+    const randoms = open
+      .filter((s) => s.kind === 'random' && touched(s.payload) >= cutoff)
+      .sort(newest)
+      .slice(0, RANDOM_CHIPS);
+    return [...dailies, ...randoms].map(({ key, payload, game, kind }) => {
+      const m = games.find((g) => g.id === game)!;
+      const href = kind === 'random' ? playHref(game, { seed: payload.seed, variant: payload.variant }) : playHref(game);
+      const variant = m.variants.length > 1 ? m.variants.find((v) => v.id === payload.variant)?.label : undefined;
+      const label = kind === 'daily' ? 'Daily' : `${variant ? `${variant} ` : ''}#${payload.seed}`;
+      return { key, m, href, label };
+    });
+  });
 
   function randomPuzzle(g: GameMeta) {
     navigate(playHref(g.id, { seed: rollSeed(), variant: g.dailyVariant }));
@@ -87,7 +100,7 @@
   function cell(c: BoardCell | undefined, g: GameMeta): string {
     if (!c) return '–';
     if (g.kind === 'sandbox') return c.summary ?? '–';
-    if (c.daily) return c.daily.solved ? `✓ ${fmtTime(c.daily.timeMs)}` : '✗';
+    if (c.daily) return c.daily.solved ? `✓ ${fmtTime(c.daily.timeMs)}` : 'Missed';
     return c.inProgress ? 'Playing' : '–';
   }
 </script>
@@ -140,21 +153,25 @@
       <p class="muted">{board.loading ? 'Loading…' : 'The board appears once you are online.'}</p>
     {:else}
       {#if board.offline}<p class="muted small">Offline: showing the last saved board.</p>{/if}
-      <div class="wrap">
+      <!-- a scroll container must take the keyboard (arrow keys) -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div class="wrap" data-testid="board-scroll" role="region" aria-label="Household results, scrolls sideways" tabindex="0">
         <table data-testid="board-table">
           <thead>
             <tr>
               <th scope="col"><span class="sr-only">Game</span></th>
-              {#each board.data.players as p (p.id)}
-                <th scope="col" class:me={p.id === profile.current?.id} data-testid={`board-player-${p.name}`}>{p.name}{#if p.id === profile.current?.id}{' '}<small>(you)</small>{/if}</th>
+              {#each columns as p (p.id)}
+                <th scope="col" class:me={p.id === profile.current?.id} data-testid={`board-player-${p.name}`} title={p.name}>
+                  <span class="pn">{p.name}</span>{#if p.id === profile.current?.id}{' '}<small>(you)</small>{/if}
+                </th>
               {/each}
             </tr>
           </thead>
           <tbody>
             {#each games as g (g.id)}
               <tr>
-                <th scope="row"><span aria-hidden="true">{g.icon}</span> {g.name}</th>
-                {#each board.data.players as p (p.id)}
+                <th scope="row"><span aria-hidden="true">{g.icon}</span><span class="gname"> {g.name}</span></th>
+                {#each columns as p (p.id)}
                   {@const c = p.games[g.id]}
                   <td class:me={p.id === profile.current?.id} data-testid={`board-${p.name}-${g.id}`}>
                     <span class="val">{cell(c, g)}</span>{#if c && c.streak > 0}<span class="fl">🔥{c.streak}</span>{/if}
@@ -286,9 +303,15 @@
   }
   .wrap {
     overflow-x: auto;
-    background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius);
+    /* scroll shadows: a soft edge appears on the side that has more columns hidden beyond it */
+    background:
+      linear-gradient(to right, var(--surface) 30%, transparent) left center / 24px 100% no-repeat local,
+      linear-gradient(to left, var(--surface) 30%, transparent) right center / 24px 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 0.22), transparent) left center / 10px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 0.22), transparent) right center / 10px 100% no-repeat scroll,
+      var(--surface);
   }
   table {
     width: 100%;
@@ -301,6 +324,39 @@
     text-align: left;
     border-bottom: 1px solid var(--border);
     vertical-align: middle;
+    white-space: nowrap; /* "✓ 0:04 🔥1" is one line, always */
+  }
+  .fl {
+    white-space: nowrap;
+  }
+  .pn {
+    display: inline-block;
+    max-width: 9ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
+  }
+  /* the game column stays put while the players scroll under it */
+  th:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--surface);
+    box-shadow: 1px 0 0 var(--border);
+  }
+  @media (max-width: 479px) {
+    .gname {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+    tbody th {
+      text-align: center;
+      font-size: 1.15rem;
+    }
   }
   tbody tr:last-child > * {
     border-bottom: 0;

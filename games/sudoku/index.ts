@@ -28,10 +28,8 @@ const logic: GameLogic<SudokuPuzzle, SudokuState> = {
   isComplete,
   score: (p, s) => ({ solved: isComplete(p, s), moves: s.m, hints: s.h + s.x }),
   share: (p, s, ctx) => {
-    const label = meta.variants.find((v) => v.id === p.variant)?.label ?? p.variant;
-    const which = ctx.mode === 'daily' && ctx.day ? ctx.day : `#${ctx.seed}`;
     const hints = s.h + s.x;
-    return `Sudoku ${label} ${which} — ${fmtClock(ctx.timeMs)}${hints > 0 ? ` · ${hints} ${hints === 1 ? 'hint' : 'hints'}` : ''}`;
+    return `${fmtClock(ctx.timeMs)}${hints > 0 ? ` · ${hints} ${hints === 1 ? 'hint' : 'hints'}` : ''}`;
   },
   summary: (p, s) => {
     let open = 0;

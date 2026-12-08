@@ -24,6 +24,13 @@ export class Outbox {
   async add(r: ResultOut): Promise<void> {
     await this.kv().put(r);
   }
+  /** Results the server refused get one more try (a newer server may take them). */
+  async retryRejected(): Promise<void> {
+    for (const r of await this.kv().all()) {
+      if (r.rejected) await this.kv().update(r.id, (cur) => (cur?.rejected ? (({ rejected: _r, ...rest }) => rest)(cur) : undefined));
+    }
+    syncState.rejectedResults = 0;
+  }
   async pending(): Promise<ResultOut[]> {
     return (await this.kv().all()).filter((r) => !r.rejected);
   }

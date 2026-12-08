@@ -26,7 +26,7 @@ export function makeStub(meta: GameMeta, genVersion: number): GameLogic<StubPuzz
     isComplete: (_p, s) => s.finished,
     score: (_p, s) => ({ solved: s.finished, moves: s.taps, hints: 0 }),
     share: (p, s, ctx) =>
-      `${meta.name} ${ctx.mode === 'daily' ? ctx.day : `#${ctx.seed}`}\n${s.finished ? 'Solved' : 'Unsolved'} in ${Math.round(ctx.timeMs / 1000)}s (target ${p.target})`,
+      `${s.finished ? 'Solved' : 'Unsolved'} in ${Math.round(ctx.timeMs / 1000)}s (target ${p.target})`,
     summary: (_p, s) => (s.finished ? 'done' : `${s.taps} taps`),
   };
 }

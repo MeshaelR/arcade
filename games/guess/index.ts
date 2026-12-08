@@ -20,10 +20,10 @@ const game: GameLogic<GuessPuzzle, GuessState> = {
   },
   isComplete: isOver,
   score: (p, s) => ({ solved: isSolved(p, s), moves: s.guesses.length, hints: 0 }),
-  share(p, s, ctx) {
+  share(p, s) {
     const solved = isSolved(p, s);
-    const when = ctx.mode === 'daily' && ctx.day ? ctx.day : `#${ctx.seed}`;
-    const head = `Five ${when} ${solved ? s.guesses.length : 'X'}/${MAX_GUESSES}${s.hard ? '*' : ''}`;
+    // the shell writes the first line (icon, name, day or seed) and the link
+    const head = `${solved ? s.guesses.length : 'X'}/${MAX_GUESSES}${s.hard ? '*' : ''}`;
     return `${head}\n\n${s.guesses.map((g) => emojiRow(feedback(g, p.answer))).join('\n')}`;
   },
   summary: (p, s) => `${isSolved(p, s) ? s.guesses.length : isOver(p, s) ? 'X' : s.guesses.length}/${MAX_GUESSES}`,

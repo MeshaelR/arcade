@@ -186,9 +186,8 @@ describe('rules', () => {
     const s = { found: [0, 1, 2], tries: 5, hints: 1 };
     const text = logic.share(p, s, { mode: 'daily', day: '2026-12-08', seed: 1, variant: 'normal', timeMs: 133_000 });
     expect(text).toContain(p.theme);
-    expect(text).toContain('2026-12-08');
     expect(text).toContain('3/10 in 2:13 · 1 hint');
     expect(text.match(/🟩/g)).toHaveLength(3);
-    expect(logic.share(p, s0, { mode: 'random', seed: 48213, variant: 'normal', timeMs: 5000 })).toContain('#48213');
+    expect(text.split('\n')[0]).toBe(p.theme); // the shell adds the icon, name, variant, day or seed and the link
   });
 });

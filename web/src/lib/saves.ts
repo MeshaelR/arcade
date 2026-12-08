@@ -24,6 +24,11 @@ export interface SaveHooks {
   mergeFor?: (key: SaveKey, payload: SavePayload) => Promise<StateMerger | undefined>;
   /** The server does not know this profile (database restored from an older backup): register it again under the same id. */
   recover?: () => Promise<boolean>;
+  /**
+   * The server lost data it had acknowledged (profile re-registered, or the database went back in time): queue a result for
+   * every finished puzzle in `finished`, because the results this device already delivered are gone from the server too.
+   */
+  resendResults?: (finished: { key: SaveKey; payload: SavePayload }[]) => Promise<void>;
 }
 
 /**
@@ -97,17 +102,37 @@ export class SaveStore {
     }).catch(() => undefined);
   }
 
-  /** pagehide: synchronous fire-and-forget PUTs of everything not yet confirmed (dirty flags are the safety net). */
+  /**
+   * pagehide: synchronous fire-and-forget PUTs of everything not yet confirmed (dirty flags are the safety net).
+   * Never a sandbox save: a game that can merge (alchemy) must see the other device's save first, and a beacon cannot
+   * pull. A stale device that made one move and left would otherwise overwrite everything the other device found since
+   * it last synced. The row stays dirty in IndexedDB, and the next open pulls, merges and pushes the union.
+   */
   flushBeacon(): void {
-    for (const [key, payload] of this.pending) api.putKeepalive(this.playerId, key, payload, payload.updatedAt);
+    for (const [key, payload] of this.pending) if (!isSandbox(key)) api.putKeepalive(this.playerId, key, payload, payload.updatedAt);
   }
 
-  /** After the profile was re-registered on a server that had lost it: everything local is news to the server. */
+  /**
+   * The server lost what it had acknowledged (the profile was re-registered, or the database was restored from an older
+   * backup): everything local is news to it. Saves go back as dirty rows, finished puzzles as results.
+   */
   async markAllDirty(): Promise<void> {
     await this.db.meta.del('cursor');
-    for (const r of await this.recs().all()) {
+    const all = await this.recs().all();
+    for (const r of all) {
       await this.recs().update(r.key, (cur) => (cur ? { key: cur.key, payload: cur.payload, dirty: 1 } : undefined));
     }
+    const cutoff = Date.now() - PRUNE_MS;
+    const finished = all.filter((r) => !isSandbox(r.key) && r.payload.done && ts(r.payload.updatedAt) >= cutoff);
+    if (finished.length) await this.hooks.resendResults?.(finished.map((r) => ({ key: r.key, payload: r.payload }))).catch(() => undefined);
+  }
+
+  /** Saves the server refused (flagged `rejected`) get one more try, e.g. on the next launch: a newer server may take them. */
+  async retryRejected(): Promise<void> {
+    for (const r of await this.recs().all()) {
+      if (r.rejected) await this.recs().update(r.key, (cur) => (cur?.rejected ? { key: cur.key, payload: cur.payload, dirty: cur.dirty } : undefined));
+    }
+    syncState.rejectedSaves = 0;
   }
 
   private async withRecovery<T>(fn: () => Promise<T>): Promise<T> {
@@ -138,8 +163,16 @@ export class SaveStore {
   }
 
   private async pull(): Promise<void> {
-    const since = (await this.db.meta.get('cursor'))?.v;
-    const rows = await this.withRecovery(() => api.pull(this.playerId, since));
+    let since = (await this.db.meta.get('cursor'))?.v;
+    let got = await this.withRecovery(() => api.pull(this.playerId, since));
+    if (since && got.latest !== undefined && since > got.latest) {
+      // The server's newest row for us is OLDER than what we already pulled: it went back in time (restored from a backup).
+      // Rows it acknowledged since are gone, and our clean flags and delivered results are no longer true. Send everything again.
+      await this.markAllDirty();
+      since = undefined;
+      got = await this.withRecovery(() => api.pull(this.playerId, since));
+    }
+    const rows = got.rows;
     let cursor = since;
     let changed = false;
     const cutoff = Date.now() - PRUNE_MS;

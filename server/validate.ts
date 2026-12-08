@@ -41,12 +41,19 @@ export function isIso(v: unknown): v is string {
   return typeof v === 'string' && v.length <= 32 && ISO.test(v) && !Number.isNaN(Date.parse(v));
 }
 
+// Invisible characters: format characters (zero-width space and joiners, bidi overrides, BOM), controls,
+// line and paragraph separators, and the Hangul fillers that render blank.
+const INVISIBLE = /[\p{Cf}\p{Cc}\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0<>]/u;
+// A name must show something: a letter, a digit or an emoji (children pick emoji names).
+const VISIBLE = /[\p{L}\p{N}\p{Extended_Pictographic}]/u;
+
 export function normalizeName(raw: unknown): Parsed<{ name: string; key: string }> {
   if (typeof raw !== 'string') return bad('name must be a string');
   const name = raw.normalize('NFC').trim().replace(/\s+/g, ' ');
   if (name.length < 1 || name.length > 20) return bad('name must be 1-20 characters');
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f<>]/.test(name)) return bad('name has invalid characters');
+  if (INVISIBLE.test(name)) return bad('name has invalid characters');
+  if (!VISIBLE.test(name)) return bad('name needs a letter or a number');
+  // NFKC folds full-width and compatibility forms onto the plain ones, so look-alikes collide on the key
   return { ok: true, value: { name, key: name.normalize('NFKC').toLowerCase() } };
 }
 

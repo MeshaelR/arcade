@@ -211,10 +211,9 @@ const logic: GameLogic<WsPuzzle, WsState> = {
   score: (p, s) => ({ solved: s.found.length >= p.words.length, moves: s.tries, hints: s.hints }),
   share(p, s, ctx: ShareCtx) {
     const total = p.words.length;
-    const when = ctx.mode === 'daily' ? ctx.day : `#${ctx.seed}`;
     const squares = '🟩'.repeat(s.found.length) + '⬜'.repeat(total - s.found.length);
     const hints = s.hints === 0 ? 'no hints' : s.hints === 1 ? '1 hint' : `${s.hints} hints`;
-    return `🔎 Word Search · ${p.theme}\n${when} · ${ctx.variant}\n${squares}\n${s.found.length}/${total} in ${fmt(ctx.timeMs)} · ${hints}`;
+    return `${p.theme}\n${squares}\n${s.found.length}/${total} in ${fmt(ctx.timeMs)} · ${hints}`;
   },
   summary: (p, s) => `${s.found.length}/${p.words.length}`,
 };

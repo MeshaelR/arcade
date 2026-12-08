@@ -7,6 +7,8 @@ export const syncState = $state({
   lastOkAt: null as string | null,
   lastError: null as string | null,
   persisted: null as boolean | null,
+  /** Epoch ms: until then opening a puzzle does not wait for the first sync (it just timed out). */
+  slowUntil: 0,
   /** Saves and results the server refuses for good (kept on the device, never silently dropped). */
   rejectedSaves: 0,
   rejectedResults: 0,

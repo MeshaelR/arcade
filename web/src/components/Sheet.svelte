@@ -1,3 +1,8 @@
+<script module lang="ts">
+  /** Open sheets, oldest first: Escape closes only the top one. */
+  const stack: symbol[] = [];
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { Snippet } from 'svelte';
@@ -18,15 +23,20 @@
   let openedAt = 0;
   const GRACE_MS = 400;
 
+  const me = Symbol('sheet');
+
   $effect(() => {
     if (!open) return;
     openedAt = Date.now();
+    stack.push(me);
     // untrack: `++` reads then writes modalCount, which would make this effect depend on itself.
     untrack(() => {
       ui.modalCount++;
     });
     return () => {
       ui.modalCount--;
+      const i = stack.indexOf(me);
+      if (i >= 0) stack.splice(i, 1);
     };
   });
   $effect(() => {
@@ -39,10 +49,24 @@
       onclose?.();
     }
   }
+  // Escape on the window as well: after a touch win the click that follows the tap lands on the backdrop, and focus
+  // is no longer inside the sheet, so a keydown handler on the sheet alone would never hear it.
+  function windowKey(e: KeyboardEvent) {
+    if (open && dismissible && e.key === 'Escape' && !e.defaultPrevented && stack.at(-1) === me) {
+      e.preventDefault();
+      onclose?.();
+    }
+  }
+  /** During the grace period the backdrop must not take focus either (that is what stole it from the sheet). */
+  function backdropDown(e: PointerEvent) {
+    if (Date.now() - openedAt <= GRACE_MS) e.preventDefault();
+  }
 </script>
 
+<svelte:window onkeydown={windowKey} />
+
 {#if open}
-  <button class="backdrop" type="button" tabindex="-1" aria-label="Close" onclick={() => dismissible && Date.now() - openedAt > GRACE_MS && onclose?.()}></button>
+  <button class="backdrop" type="button" tabindex="-1" aria-label="Close" onpointerdown={backdropDown} onclick={() => dismissible && Date.now() - openedAt > GRACE_MS && onclose?.()}></button>
   <div class="sheet" role="dialog" aria-modal="true" aria-label={title || 'Dialog'} tabindex="-1" bind:this={el} onkeydown={keydown} data-testid={testid}>
     <div class="grab" aria-hidden="true"></div>
     {#if title}<h2>{title}</h2>{/if}

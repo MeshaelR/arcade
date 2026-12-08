@@ -206,3 +206,22 @@ test.describe('small phone', () => {
     expect(hintBox.y + hintBox.height).toBeLessThanOrEqual(vp.height);
   });
 });
+
+test('after a win by touch (tap, tap) the completion sheet closes with Escape, as it does after a mouse win', async ({ page }) => {
+  await createProfile(page, uniqueName('Wse'));
+  await page.goto(`/play/wordsearch?seed=${SEED}&v=${VARIANT}`);
+  await expect(page.getByTestId('ws-grid')).toBeVisible();
+  for (const [i, w] of puzzle.words.entries()) {
+    const p1 = await centre(page, w.start);
+    const p2 = await centre(page, w.end);
+    await page.touchscreen.tap(p1.x, p1.y);
+    await expect(page.getByTestId('ws-bubble')).toHaveText(w.word[0]!);
+    await page.touchscreen.tap(p2.x, p2.y);
+    if (i < puzzle.words.length - 1) await expect(page.getByTestId(`ws-word-${w.word}`)).toHaveAttribute('data-found', 'true');
+  }
+  await expect(page.getByTestId('done-sheet')).toBeVisible();
+  // the click that follows the winning tap lands on the new backdrop; it must not take the keyboard away from the sheet
+  await page.waitForTimeout(600);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('done-sheet')).toHaveCount(0);
+});

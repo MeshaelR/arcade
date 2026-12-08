@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS progress(
   summary TEXT,
   PRIMARY KEY(player, key)
 );
+CREATE TABLE IF NOT EXISTS removed_players(
+  id TEXT PRIMARY KEY,
+  removed_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS progress_received ON progress(player, received_at);
 `;
 

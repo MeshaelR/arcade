@@ -4,6 +4,7 @@ FROM node:24.14.1-alpine@sha256:8510330d3eb72c804231a834b1a8ebb55cb3796c3e443129
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci
+COPY LICENSE NOTICE ./
 COPY games ./games
 COPY web ./web
 COPY server ./server
@@ -17,11 +18,12 @@ FROM oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a4203
 LABEL org.opencontainers.image.title="arcade" \
       org.opencontainers.image.description="Household puzzle PWA" \
       org.opencontainers.image.source="https://github.com/MeshaelR/arcade" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="MIT AND CC-BY-SA-4.0"
 WORKDIR /app
 ENV NODE_ENV=production PORT=8080 ARCADE_DB=/data/arcade.sqlite ARCADE_DIST=/app/dist
 COPY --from=build /src/out/server.js /src/out/backup.js ./
 COPY --from=build /src/dist ./dist
+COPY --from=build /src/LICENSE /src/NOTICE ./
 RUN mkdir -p /data && chown 1000:1000 /data
 USER 1000:1000
 VOLUME /data

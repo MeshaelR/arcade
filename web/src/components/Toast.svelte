@@ -13,7 +13,8 @@
     position: absolute;
     left: 0;
     right: 0;
-    bottom: calc(16px + var(--sab));
+    /* Under the header, where no game keeps a control: the bottom is every game's action bar and keyboard. */
+    top: calc(56px + var(--sat-hdr));
     z-index: 60;
     display: flex;
     flex-direction: column;
@@ -33,7 +34,7 @@
   }
   @keyframes pop {
     from {
-      transform: translateY(8px);
+      transform: translateY(-8px);
       opacity: 0;
     }
   }

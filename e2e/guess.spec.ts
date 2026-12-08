@@ -120,7 +120,7 @@ test('a lost game shows the answer and counts as not solved; a random puzzle is 
   // the answer is readable above the sheet, without closing it
   await expect(page.getByTestId('answer')).toBeInViewport();
   await expect(page.getByTestId('answer')).toContainText(answer.toUpperCase());
-  await expect(page.getByRole('heading', { name: 'Finished' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Missed' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('result-bar')).not.toContainText('Solved');
   await expect(page.getByTestId('note')).toHaveText(`The word was ${answer.toUpperCase()}`);
@@ -213,7 +213,8 @@ test('a physical keyboard works on desktop and the finished share text is the em
   const text = raw.split(String.fromCharCode(13)).join(''); // Windows adds CRLF
   if (text) {
     const rows = feedback(first, answer).map((m) => ['⬛', '🟨', '🟩'][m]).join('');
-    expect(text.split('\n')[0]).toBe(`Five #${seed} 2/6*`);
+    expect(text.split('\n')[0]).toBe(`🔤 Five · #${seed}`);
+    expect(text.split('\n')[1]).toBe('2/6*');
     expect(text).toContain(rows);
     expect(text).toContain('🟩🟩🟩🟩🟩');
     expect(text).toContain(`/play/guess?seed=${seed}`);

@@ -75,7 +75,7 @@ describe('determinism and validity', () => {
 describe('word lists', () => {
   const words = (name: string) => readFileSync(`${import.meta.dirname}/../../data-src/${name}`, 'utf8').split(/\r?\n/).filter(Boolean);
   const enable5 = words('enable1.txt').filter((w) => /^[a-z]{5}$/.test(w));
-  const blocked = new Set(words('offensive.txt').map((w) => w.toLowerCase()));
+  const blocked = new Set(words('blocklist.txt').filter((l) => !l.startsWith('#')).map((w) => w.toLowerCase()));
   const answers = answerList();
 
   it('guesses are exactly the five-letter ENABLE words', () => {
@@ -270,7 +270,7 @@ describe('share text', () => {
   it('shows the day, n/6, and the emoji grid', () => {
     const p = puz('crane');
     const s = play('crane', ['house', 'train', 'crane']);
-    expect(game.share(p, s, ctx)).toBe(`Five 2026-12-08 3/6
+    expect(game.share(p, s, ctx)).toBe(`3/6
 
 ${emoji('house', 'crane')}
 ${emoji('train', 'crane')}
@@ -280,10 +280,10 @@ ${emoji('train', 'crane')}
     const p = puz('crane');
     const lost: GuessState = { guesses: ['house', 'plate', 'ghost', 'mouth', 'light', 'blind'], hard: true };
     const text = game.share(p, lost, { ...ctx, mode: 'random', day: undefined, seed: 48213 });
-    expect(text.split('\n')[0]).toBe('Five #48213 X/6*');
+    expect(text.split('\n')[0]).toBe('X/6*');
     expect(text.split('\n').length).toBe(2 + 6);
     const win = play('crane', ['crane'], true);
-    expect(game.share(p, win, ctx).split('\n')[0]).toBe('Five 2026-12-08 1/6*');
+    expect(game.share(p, win, ctx).split('\n')[0]).toBe('1/6*');
   });
   it('summary reads n/6, X/6 after a loss', () => {
     const p = puz('crane');

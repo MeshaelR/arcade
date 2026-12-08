@@ -204,8 +204,8 @@ describe('rules', () => {
     const won: KState = { ...s, tab: [[], [], [], [], [], [], []], down: [0, 0, 0, 0, 0, 0, 0], found: [13, 13, 13, 13], stock: [], waste: [], moves: 99 };
     expect(isWon(won)).toBe(true);
     expect(logic.score(p, won).solved).toBe(true);
-    expect(logic.share(p, won, { mode: 'daily', day: '2026-12-08', seed: 1, variant: 'draw3', timeMs: 272_000 })).toBe('Klondike Draw 3 2026-12-08 — 4:32, 99 moves');
-    expect(logic.share(p, won, { mode: 'random', seed: 48213, variant: 'draw3', timeMs: 3_725_000 })).toBe('Klondike Draw 3 #48213 — 1:02:05, 99 moves');
+    expect(logic.share(p, won, { mode: 'daily', day: '2026-12-08', seed: 1, variant: 'draw3', timeMs: 272_000 })).toBe('4:32, 99 moves');
+    expect(logic.share(p, won, { mode: 'random', seed: 48213, variant: 'draw3', timeMs: 3_725_000 })).toBe('1:02:05, 99 moves');
     expect(logic.summary!(p, won)).toBe('52/52');
   });
 });

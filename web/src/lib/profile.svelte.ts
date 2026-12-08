@@ -35,4 +35,21 @@ export function chooseProfile(p: Profile): void {
 export function cacheProfiles(list: Profile[]): void {
   profile.list = list;
   write(LIST, list);
+  // someone renamed this profile on another device
+  const me = list.find((p) => p.id === profile.current?.id);
+  if (me && profile.current && me.name !== profile.current.name) chooseProfile(me);
+}
+
+/** The server removed this profile: drop it from this device's memory (the IndexedDB leftovers are harmless). */
+export function forgetProfile(id: string): void {
+  profile.list = profile.list.filter((p) => p.id !== id);
+  write(LIST, profile.list);
+  if (profile.current?.id === id) {
+    profile.current = null;
+    try {
+      localStorage.removeItem(KEY);
+    } catch {
+      /* storage blocked */
+    }
+  }
 }

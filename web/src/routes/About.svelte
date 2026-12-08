@@ -53,7 +53,15 @@
   <section>
     <h2>About</h2>
     <p>Arcade is a small household puzzle app. No accounts, no ads, no tracking. Daily puzzles are the same for everyone and reset at midnight in Toronto.</p>
-    <p class="muted small">Code is MIT; data files are licensed as listed in the project's NOTICE file. The Five answer list and the crossword words are selected with FrequencyWords by Hermit Dave (from OpenSubtitles), CC BY-SA 4.0.</p>
+    <p class="muted small">
+      Code is MIT; data files are licensed as listed in the <a href="/NOTICE.txt" data-native data-testid="notice-link">notice file</a>.
+      The Five answer list and the crossword word list are selected with FrequencyWords by Hermit Dave (from OpenSubtitles), which is
+      <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>, so those two word lists are shared under the same licence.
+      Changes: the words were filtered against a dictionary and a blocklist, plurals, past tenses and names were removed, and some words were added or removed by hand.
+    </p>
+    <p class="muted small">
+      <a href="/LICENSE.txt" data-native>Licence</a> · <a href="/THIRD-PARTY-LICENSES.txt" data-native data-testid="third-party-link">Open-source components</a>
+    </p>
   </section>
 </div>
 

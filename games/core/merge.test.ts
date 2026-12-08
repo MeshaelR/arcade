@@ -20,8 +20,11 @@ describe('incomingWins', () => {
     expect(incomingWins(done, later)).toBe(false);
     expect(incomingWins(later, done)).toBe(true);
   });
-  it('done is not sticky across genVersions', () => {
+  it('the higher genVersion wins whatever the clocks and done flags say', () => {
     expect(incomingWins(m('2026-01-01T00:00:00Z', { done: true }), m('2026-01-02T00:00:00Z', { genVersion: 2 }))).toBe(true);
+    // a phone on the older build sends a later, unfinished save over a finished newer-build save: refused
+    expect(incomingWins(m('2026-01-01T00:00:00Z', { done: true, genVersion: 2 }), m('2026-01-02T00:00:00Z', { genVersion: 1 }))).toBe(false);
+    expect(incomingWins(m('2026-01-02T00:00:00Z', { genVersion: 2 }), m('2026-01-03T00:00:00Z', { genVersion: 1 }))).toBe(false);
   });
   it('a tie goes to the larger elapsedMs, then to the stored copy', () => {
     const t = '2026-01-01T00:00:00Z';

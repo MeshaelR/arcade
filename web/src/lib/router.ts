@@ -6,7 +6,7 @@ export type Route =
   | { name: 'profiles' }
   | { name: 'about' }
   | { name: 'kit' }
-  | { name: 'notfound' };
+  | { name: 'notfound'; /** A puzzle link whose seed is not a seed: never quietly replaced by today's daily. */ badLink?: true };
 
 /** Pure: URL -> route. `?seed=48213&v=hard` selects a random puzzle; no seed means the daily. */
 export function parseLocation(pathname: string, search: string): Route {
@@ -19,6 +19,7 @@ export function parseLocation(pathname: string, search: string): Route {
   if (m) {
     const q = new URLSearchParams(search);
     const v = q.get('v');
+    if (q.has('seed') && parseSeed(q.get('seed')) === null) return { name: 'notfound', badLink: true };
     return { name: 'play', game: m[1]!, seed: parseSeed(q.get('seed')), variant: v && /^[a-z0-9-]{1,24}$/.test(v) ? v : null };
   }
   return { name: 'notfound' };

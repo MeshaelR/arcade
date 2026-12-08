@@ -1,15 +1,18 @@
 import { registry } from '../games/registry';
-import { api } from './api';
+import { api, isRemovedPlayer } from './api';
 import { loadBoard } from './board.svelte';
 import { openProfileDb } from './idb';
 import { Outbox } from './outbox';
-import { profile } from './profile.svelte';
+import { forgetProfile, profile } from './profile.svelte';
 import type { Profile } from './profile.svelte';
+import { navigate } from './router.svelte';
+import { uuid } from './seed';
 import { SaveStore } from './saves';
 import type { StateMerger } from './merge';
 import { syncState } from './sync-state.svelte';
 import { refreshToday } from './today.svelte';
 import { toast } from './toast.svelte';
+import type { ResultOut, SaveKey, SavePayload } from './types';
 
 export interface Session {
   profile: Profile;
@@ -35,7 +38,15 @@ export function useProfile(p: Profile | null): void {
   const open = (async (): Promise<Session> => {
     const db = await openProfileDb(p.id);
     const recover = () => reregister(p);
-    return { profile: p, saves: new SaveStore(p.id, db, { recover, mergeFor }), outbox: new Outbox(db, recover) };
+    const outbox = new Outbox(db, recover);
+    const resendResults = async (finished: { key: SaveKey; payload: SavePayload }[]) => {
+      for (const r of await resultsFor(p.id, finished)) await outbox.add(r);
+      await outbox.flush();
+    };
+    const saves = new SaveStore(p.id, db, { recover, mergeFor, resendResults });
+    // a result or save flagged as refused by an older build or server gets one more attempt per launch
+    await Promise.all([saves.retryRejected(), outbox.retryRejected()]).catch(() => undefined);
+    return { profile: p, saves, outbox };
   })();
   current = open;
   void open.then((s) => {
@@ -62,11 +73,59 @@ function reregister(p: Profile): Promise<boolean> {
         toast('This name already belongs to someone else on the server');
         return false;
       })
-      .catch(() => false)
+      .catch((e) => {
+        if (isRemovedPlayer(e)) dropRemovedProfile(p);
+        return false;
+      })
       .finally(() => setTimeout(() => registering.delete(p.id), 30_000));
     registering.set(p.id, r);
   }
   return r;
+}
+
+/** Someone removed this profile on the server (Profiles screen). Back to "Who's playing?" instead of bringing it back. */
+function dropRemovedProfile(p: Profile): void {
+  if (profile.current?.id !== p.id) return;
+  toast(`${p.name} was removed. Pick a name.`);
+  forgetProfile(p.id);
+  useProfile(null);
+  navigate('/', { replace: true });
+}
+
+/**
+ * Results for puzzles this device finished, rebuilt from the finished saves: the server lost the ones it was sent
+ * (a restore from an older backup). The server keeps one daily per player and day, so a duplicate is harmless.
+ */
+async function resultsFor(playerId: string, finished: { key: SaveKey; payload: SavePayload }[]): Promise<ResultOut[]> {
+  const out: ResultOut[] = [];
+  for (const { key, payload } of finished) {
+    const [game, kind, a] = key.split(':') as [string, string, string];
+    const entry = registry[game];
+    if (!entry || (kind !== 'daily' && kind !== 'random')) continue;
+    try {
+      const logic = (await entry.logic()).default;
+      if (logic.genVersion !== payload.genVersion) continue;
+      const sc = logic.score(logic.generate(payload.seed, payload.variant), payload.state);
+      out.push({
+        id: uuid(),
+        player: playerId,
+        game,
+        mode: kind,
+        variant: payload.variant,
+        seed: payload.seed,
+        genVersion: payload.genVersion,
+        day: kind === 'daily' ? a : null,
+        solved: payload.solved ?? sc.solved,
+        timeMs: payload.elapsedMs,
+        moves: sc.moves,
+        hints: sc.hints,
+        completedAt: payload.updatedAt,
+      });
+    } catch {
+      /* a state this build cannot read: nothing to re-send */
+    }
+  }
+  return out;
 }
 
 /** A game that defines merge() (alchemy) combines two diverged saves instead of letting the newer one win. */

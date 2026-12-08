@@ -12,9 +12,13 @@ describe('router', () => {
   it('parses daily and random play routes', () => {
     expect(parseLocation('/play/guess', '')).toEqual({ name: 'play', game: 'guess', seed: null, variant: null });
     expect(parseLocation('/play/wordsearch', '?seed=48213&v=hard')).toEqual({ name: 'play', game: 'wordsearch', seed: 48213, variant: 'hard' });
-    expect(parseLocation('/play/guess', '?seed=12').seed).toBeNull();
-    expect(parseLocation('/play/guess', '?seed=00123').seed).toBeNull();
     expect(parseLocation('/play/guess', '?v=BAD!').variant).toBeNull();
+  });
+  it('a seed that is present but not a seed is a bad link, never the daily', () => {
+    for (const q of ['?seed=777&v=hard', '?seed=', '?seed=abc', '?seed=123456', '?seed=00123', '?seed=9999']) {
+      expect(parseLocation('/play/sudoku', q), q).toEqual({ name: 'notfound', badLink: true });
+    }
+    expect(parseLocation('/play/sudoku', '?v=hard').name).toBe('play'); // no seed parameter: the page normalises the address itself
   });
   it('builds hrefs', () => {
     expect(playHref('guess')).toBe('/play/guess');

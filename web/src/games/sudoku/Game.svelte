@@ -183,7 +183,7 @@
 
   <div class="tools" role="toolbar" aria-label="Sudoku tools">
     <button type="button" class="tool" disabled={ctx.done || !canUndo} onclick={undo} data-testid="sudoku-undo"><span aria-hidden="true">↶</span> Undo</button>
-    <button type="button" class="tool" class:on={notes} aria-pressed={notes} onclick={() => (notes = !notes)} data-testid="sudoku-notes"><span aria-hidden="true">✎</span> Notes</button>
+    <button type="button" class="tool" class:on={notes} aria-pressed={notes} disabled={ctx.done} onclick={() => (notes = !notes)} data-testid="sudoku-notes"><span aria-hidden="true">✎</span> Notes</button>
     <button type="button" class="tool" disabled={ctx.done || open === 0} onclick={hint} data-testid="sudoku-hint"><span aria-hidden="true">💡</span> Hint</button>
     <button type="button" class="tool" class:on={st.sm} aria-pressed={st.sm} disabled={ctx.done} onclick={toggleMistakes} data-testid="sudoku-mistakes">
       <span aria-hidden="true">{st.sm ? '✓' : '○'}</span> Mistakes

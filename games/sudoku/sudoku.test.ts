@@ -285,12 +285,12 @@ describe('share text', () => {
   const p = buildPuzzle(48213, 'hard');
   const s = logic.initialState(p) as SudokuState;
   it('names the variant, the day or seed, and the time', () => {
-    expect(logic.share(p, s, { mode: 'daily', day: '2026-12-08', seed: 1, variant: 'medium', timeMs: 332_000 })).toBe('Sudoku Hard 2026-12-08 — 5:32');
-    expect(logic.share(p, s, { mode: 'random', seed: 48213, variant: 'hard', timeMs: 61_000 })).toBe('Sudoku Hard #48213 — 1:01');
+    expect(logic.share(p, s, { mode: 'daily', day: '2026-12-08', seed: 1, variant: 'medium', timeMs: 332_000 })).toBe('5:32');
+    expect(logic.share(p, s, { mode: 'random', seed: 48213, variant: 'hard', timeMs: 61_000 })).toBe('1:01');
   });
   it('adds the hint count when there is one', () => {
-    expect(logic.share(p, { ...s, h: 1 }, { mode: 'random', seed: 48213, variant: 'hard', timeMs: 5000 })).toBe('Sudoku Hard #48213 — 0:05 · 1 hint');
-    expect(logic.share(p, { ...s, h: 2, x: 1 }, { mode: 'random', seed: 48213, variant: 'hard', timeMs: 5000 })).toBe('Sudoku Hard #48213 — 0:05 · 3 hints');
+    expect(logic.share(p, { ...s, h: 1 }, { mode: 'random', seed: 48213, variant: 'hard', timeMs: 5000 })).toBe('0:05 · 1 hint');
+    expect(logic.share(p, { ...s, h: 2, x: 1 }, { mode: 'random', seed: 48213, variant: 'hard', timeMs: 5000 })).toBe('0:05 · 3 hints');
   });
   it('formats long times with hours', () => {
     expect(fmtClock(3_725_000)).toBe('1:02:05');

@@ -1,6 +1,9 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
+import type { Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -18,10 +21,68 @@ function gameOf(moduleIds: string[]): string | undefined {
   return undefined;
 }
 
+/**
+ * Ships the licence notices with the app: LICENSE.txt, NOTICE.txt (the CC BY-SA attribution for the word lists) and
+ * THIRD-PARTY-LICENSES.txt, which carries the copyright notice and licence text of every npm package that ended up in
+ * the production bundle (MIT asks for the notice in copies) plus Hono, which `bun build` bundles into the server.
+ * They land in dist/, so the server serves them (/NOTICE.txt ...) and the service worker precaches them.
+ */
+// Not visible to the bundler: Hono is bundled into server.js by `bun build`; the registration helper is injected by the
+// PWA plugin as a virtual module; the Workbox runtime pieces are written into sw.js and workbox-*.js after the bundle.
+const ALSO_SHIPPED = ['hono', 'vite-plugin-pwa', 'workbox-core', 'workbox-precaching', 'workbox-routing'];
+const NL = String.fromCharCode(10);
+function licenceFiles(): Plugin {
+  const repo = join(root, '..');
+  const pkgDirOf = (id: string): string | null => {
+    const p = id.split('?')[0]!.split(String.fromCharCode(92)).join('/');
+    const at = p.lastIndexOf('/node_modules/');
+    if (at < 0) return null;
+    const parts = p.slice(at + '/node_modules/'.length).split('/');
+    const name = parts[0]!.startsWith('@') ? `${parts[0]}/${parts[1]}` : parts[0]!;
+    return p.slice(0, at) + '/node_modules/' + name;
+  };
+  return {
+    name: 'arcade-licence-files',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      const dirs = new Set<string>();
+      for (const item of Object.values(bundle)) {
+        if (item.type !== 'chunk') continue;
+        for (const id of item.moduleIds ?? Object.keys(item.modules ?? {})) {
+          const d = pkgDirOf(id);
+          if (d) dirs.add(d);
+        }
+      }
+      for (const name of ALSO_SHIPPED) dirs.add(join(repo, 'node_modules', name).split(String.fromCharCode(92)).join('/'));
+      const entries: string[] = [];
+      for (const dir of [...dirs].sort()) {
+        const pj = join(dir, 'package.json');
+        if (!existsSync(pj)) continue;
+        const pkg = JSON.parse(readFileSync(pj, 'utf8')) as { name: string; version: string; license?: string; repository?: string | { url?: string } };
+        const repoUrl = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url;
+        const texts = readdirSync(dir)
+          .filter((f) => /^(licen[sc]e|copying)/i.test(f))
+          .map((f) => readFileSync(join(dir, f), 'utf8').trim());
+        const body = texts.join(NL + NL) || `Licensed under ${pkg.license ?? 'its own terms'}; the package ships no separate licence file.`;
+        entries.push([`${pkg.name} ${pkg.version} (${pkg.license ?? 'see package'})`, repoUrl ?? '', '', body].filter((l, i) => i !== 1 || l).join(NL));
+      }
+      const head = `Third-party software in this app and its server, with each package's copyright notice and licence.${NL}Generated at build time from the production bundle.${NL}`;
+      const emit = (fileName: string, source: string) => this.emitFile({ type: 'asset', fileName, source });
+      const rule = NL + NL + '='.repeat(78) + NL + NL;
+      emit('THIRD-PARTY-LICENSES.txt', head + NL + entries.join(rule) + NL);
+      for (const [file, out] of [['LICENSE', 'LICENSE.txt'], ['NOTICE', 'NOTICE.txt']] as const) {
+        const src = join(repo, file);
+        if (existsSync(src)) emit(out, readFileSync(src, 'utf8'));
+      }
+    },
+  };
+}
+
 export default defineConfig({
   root,
   plugins: [
     svelte(),
+    licenceFiles(),
     VitePWA({
       registerType: 'prompt',
       injectRegister: false,
@@ -44,9 +105,9 @@ export default defineConfig({
       },
       workbox: {
         // Precache the shell AND every game chunk (they are all emitted into dist/assets).
-        globPatterns: ['**/*.{js,css,html,svg,png,json,webmanifest}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,json,webmanifest,txt}'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//, /^\/healthz/],
+        navigateFallbackDenylist: [/^\/api\//, /^\/healthz/, /\.txt$/],
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: false,

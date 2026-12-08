@@ -4,7 +4,7 @@
 //
 // Guess list  = every 5-letter word in ENABLE (public domain).
 // Answer list = 5-letter ENABLE words in data-src/freq.txt (OpenSubtitles frequency) that are not on
-//               data-src/offensive.txt, seen at least MIN_COUNT times, minus plurals in -s/-es/-ies and past tenses
+//               data-src/blocklist.txt, seen at least MIN_COUNT times, minus plurals in -s/-es/-ies and past tenses
 //               in -ed, minus tools/exclude.txt (names and other proper nouns, slang, interjections, crude or
 //               obscure words, removed by eye), plus tools/include.txt (words added back by eye).
 //               The shipped answer list is sorted A-Z, so it carries no frequency data.
@@ -23,7 +23,7 @@ const words = (p) => lines(p).flatMap((l) => l.split(/\s+/));
 const MIN_COUNT = 747;
 
 const enable = new Set(lines(here('../../../data-src/enable1.txt')));
-const blocked = new Set(lines(here('../../../data-src/offensive.txt')).map((w) => w.toLowerCase()));
+const blocked = new Set(lines(here('../../../data-src/blocklist.txt')).map((w) => w.toLowerCase()));
 const include = words(here('./include.txt'));
 const exclude = new Set(words(here('./exclude.txt')));
 
