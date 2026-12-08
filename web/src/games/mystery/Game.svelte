@@ -639,7 +639,8 @@
   }
   .colh .l {
     max-width: 100%;
-    font-size: clamp(0.6rem, 2.9vw, 0.72rem);
+    font-size: clamp(0.56rem, 2.6vw, 0.72rem);
+    letter-spacing: -0.02em;
     color: var(--muted);
     overflow: hidden;
     text-overflow: ellipsis;
