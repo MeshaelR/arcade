@@ -51,6 +51,8 @@ test('plays a puzzle to completion through the keyboard and sees the completion 
   await expect(page.getByTestId('done-sheet')).toBeVisible();
   await expect(page.getByTestId('done-time')).toBeVisible();
   await expect(page.getByTestId('done-sheet')).toContainText('Hints');
+  await page.keyboard.press('Escape');
+  await expectReviewable(page, p);
 });
 
 test('tap switches direction, clue arrows and the list move the cursor, check and reveal count as hints', async ({ page }) => {
@@ -155,9 +157,94 @@ test('a game in progress survives a reload', async ({ page }) => {
   for (const i of rest) await typeCell(page, p, i);
   await expect(page.getByTestId('done-sheet')).toBeVisible();
 
-  // a finished puzzle reopens read-only
+  // a finished puzzle reopens read-only: no edits, but the cursor, the arrows and the clue list still work
   await page.reload();
   await expect(page.getByTestId('done-sheet')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(cell(page, white(p)[0]!)).toBeDisabled();
+  await expectReviewable(page, p);
+});
+
+/** After completion: letters are locked, but the cursor and clue navigation still respond. */
+async function expectReviewable(page: Page, p: Puzzle) {
+  const text = page.getByTestId('clue-text');
+  const target = white(p)[3]!;
+  await expect(key(page, 'a')).toBeDisabled();
+  await expect(page.getByTestId('open-check')).toBeDisabled();
+  await expect(page.getByTestId('clue-next')).toBeEnabled();
+  await cell(page, target).click();
+  await expect(cell(page, target)).toHaveAttribute('aria-current', 'true');
+  const before = await text.textContent();
+  await page.getByTestId('clue-next').click();
+  await expect(text).not.toHaveText(before!);
+  await page.getByTestId('open-clues').click();
+  await page.getByTestId('clue-row-0').click();
+  await expect(text).toHaveText(p.entries[0]!.clue);
+  await expect(cell(page, white(p)[0]!)).toHaveAttribute('data-letter', p.solution[white(p)[0]!]!); // nothing was edited
+}
+
+test('a full grid with a wrong letter says so, once, without costing a hint', async ({ page }) => {
+  const p = await puzzleFor(SEED);
+  await createProfile(page, uniqueName('Wrg'));
+  await page.goto(URL);
+  const cells = white(p);
+  const last = cells.at(-1)!;
+  for (const i of cells.slice(0, -1)) await typeCell(page, p, i);
+  await expect(page.getByText('All filled in, but something is not right yet')).toHaveCount(0);
+  await cell(page, last).click();
+  await key(page, p.solution[last] === 'q' ? 'z' : 'q').click();
+  await expect(page.getByText('All filled in, but something is not right yet')).toBeVisible();
+  await expect(page.getByTestId('done-sheet')).toHaveCount(0);
+  // fixing it finishes the puzzle with no hints
+  await key(page, p.solution[last]!).click();
+  await expect(page.getByTestId('done-sheet')).toBeVisible();
+  await expect(page.getByTestId('done-sheet')).toContainText(/Hints\s*0/);
+});
+
+test('fixing a letter in a finished word stays in that word, and Backspace undoes a last-letter typo', async ({ page }) => {
+  const p = await puzzleFor(SEED);
+  await createProfile(page, uniqueName('Fix'));
+  await page.goto(URL);
+  const first = p.entries[0]!;
+  const text = page.getByTestId('clue-text');
+  const wrong = (ch: string) => (ch === 'q' ? 'z' : 'q');
+
+  // a typo in the last letter: the cursor has jumped on, and Backspace comes back and clears exactly that letter
+  const lastCell = first.start + first.len - 1;
+  for (const ch of first.answer.slice(0, -1)) await key(page, ch).click();
+  await key(page, wrong(first.answer.at(-1)!)).click();
+  await expect(cell(page, lastCell)).toHaveAttribute('data-letter', wrong(first.answer.at(-1)!));
+  await expect(text).not.toHaveText(first.clue);
+  await page.keyboard.press('Backspace');
+  await expect(cell(page, lastCell)).toHaveAttribute('data-letter', '');
+  await expect(cell(page, lastCell)).toHaveAttribute('aria-current', 'true');
+  await expect(text).toHaveText(first.clue);
+  await key(page, first.answer.at(-1)!).click(); // right letter: the word is finished again
+  await expect(text).not.toHaveText(first.clue);
+
+  // correcting two letters in a row inside the finished word: the cursor stays in it
+  await page.getByTestId('open-clues').click();
+  await page.getByTestId('clue-row-0').click();
+  await cell(page, first.start + 1).click();
+  await key(page, wrong(first.answer[1]!)).click();
+  await expect(text).toHaveText(first.clue);
+  await expect(cell(page, first.start + 2)).toHaveAttribute('aria-current', 'true');
+  await key(page, wrong(first.answer[2]!)).click();
+  await expect(text).toHaveText(first.clue);
+  await expect(cell(page, first.start + 1)).toHaveAttribute('data-letter', wrong(first.answer[1]!));
+  await expect(cell(page, first.start + 2)).toHaveAttribute('data-letter', wrong(first.answer[2]!));
+});
+
+test('on a 360x640 phone the cells stay close to the tap size and the clue numbers readable', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await createProfile(page, uniqueName('Sml'));
+  await page.goto(URL);
+  const p = await puzzleFor(SEED);
+  const i = white(p).find((c) => p.entries.some((e) => e.start === c))!;
+  const box = (await cell(page, i).boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(43.5);
+  expect(box.height).toBeGreaterThanOrEqual(43.5);
+  const num = await cell(page, i).locator('.num').evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  expect(num).toBeGreaterThanOrEqual(10);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });

@@ -122,11 +122,16 @@ export function arrow(p: CwPuzzle, s: CwState, dr: number, dc: number): CwState 
   return s;
 }
 
-/** After a letter: the next empty cell of the entry; a full entry hands over to the next entry that still has an empty cell. */
-function advance(p: CwPuzzle, s: CwState): CwState {
+/**
+ * After a letter. A keystroke that filled an empty cell goes to the entry's next empty cell, and hands over to the
+ * next entry that still has an empty cell once this one is full. A keystroke that replaced a letter (a correction)
+ * only steps to the next cell of the same entry, staying on the last one, so fixing two letters in a row stays put.
+ */
+function advance(p: CwPuzzle, s: CwState, filled: boolean): CwState {
   const cur = currentEntry(p, s);
   const cells = entryCells(p, cur);
   const here = cells.indexOf(s.sel);
+  if (!filled) return here + 1 < cells.length ? { ...s, sel: cells[here + 1] as number } : s;
   const next = emptyIn(p, s, cur, here + 1);
   if (next >= 0) return { ...s, sel: next };
   const n = p.entries.length;
@@ -137,12 +142,36 @@ function advance(p: CwPuzzle, s: CwState): CwState {
   return s; // the grid is full: stay put
 }
 
-/** A revealed cell is locked: typing there does not change it. */
+/** A revealed cell is locked: typing there does not change it, and the cursor just steps on. */
 export function typeLetter(p: CwPuzzle, s: CwState, ch: string): CwState {
   if (!/^[a-z]$/.test(ch) || isBlock(p, s.sel)) return s;
-  if (s.f[s.sel] === 'r') return advance(p, s);
+  if (s.f[s.sel] === 'r') return advance(p, s, false);
+  const filled = s.g[s.sel] === EMPTY;
   const next: CwState = { ...s, g: setAt(s.g, s.sel, ch), f: setAt(s.f, s.sel, '.'), moves: s.moves + 1 };
-  return advance(p, next);
+  return advance(p, next, filled);
+}
+
+/** Where a keystroke left an entry, so the next Backspace can come back to the letter just typed. */
+export interface Jump {
+  /** the cell the letter went into */
+  cell: number;
+  dir: 0 | 1;
+  /** where the cursor landed */
+  at: number;
+}
+
+/** The jump a keystroke made out of its entry, or null when the cursor stayed in it (or nothing was typed). */
+export function jumpOf(p: CwPuzzle, before: CwState, after: CwState): Jump | null {
+  if (after.g === before.g || currentEntry(p, before) === currentEntry(p, after)) return null;
+  return { cell: before.sel, dir: before.dir, at: after.sel };
+}
+
+/** Backspace right after a jump: back to the letter just typed, cleared unless it was revealed. Null when the cursor has moved on. */
+export function undoJump(p: CwPuzzle, s: CwState, j: Jump | null): CwState | null {
+  if (!j || s.sel !== j.at) return null;
+  const back = { ...s, sel: j.cell, dir: j.dir };
+  if (s.f[j.cell] === 'r') return back;
+  return { ...back, g: setAt(s.g, j.cell, EMPTY), f: setAt(s.f, j.cell, '.') };
 }
 
 /** Clears the letter under the cursor; on an empty cell steps back one and clears that. Revealed cells stay. */

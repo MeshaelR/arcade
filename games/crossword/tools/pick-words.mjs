@@ -46,7 +46,9 @@ for (const [w, rank] of common) {
   if (plural(w) && !keep.has(w) && rank > PLURAL_RANK) continue;
   if (picked[n].length < QUOTA[n]) picked[n].push(w);
 }
-const all = [...picked[3], ...picked[4], ...picked[5]].sort();
+// extra.txt: words added by hand, with their own clues in clues.json (plurals and other everyday words the rules above drop)
+const extra = words(here + 'extra.txt');
+const all = [...new Set([...picked[3], ...picked[4], ...picked[5], ...extra])].sort();
 writeFileSync(root + 'games/crossword/words.txt', all.join('\n') + '\n');
 
 console.log(`words.txt: ${all.length} (3:${picked[3].length} 4:${picked[4].length} 5:${picked[5].length})`);

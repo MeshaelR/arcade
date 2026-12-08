@@ -16,13 +16,27 @@
   let popping = $state<number[]>([]);
   let shake = $state(0);
 
-  const cur = $derived(play.currentEntry(puzzle, st));
+  /** After completion the grid is read-only, but the cursor still moves: it lives here then, not in the saved state. */
+  let view = $state<{ sel: number; dir: 0 | 1 } | null>(null);
+  /** The jump the last keystroke made out of a finished entry, so the next Backspace can come back to that letter. */
+  let jump = $state<play.Jump | null>(null);
+  const nav = $derived<CwState>(ctx.done && view ? { ...st, sel: view.sel, dir: view.dir } : st);
+
+  const cur = $derived(play.currentEntry(puzzle, nav));
   const entry = $derived(puzzle.entries[cur]);
   const inWord = $derived(new Set(cur >= 0 ? play.entryCells(puzzle, cur) : []));
   const across = $derived(puzzle.entries.map((e, i) => ({ e, i })).filter((x) => x.e.dir === 0));
   const down = $derived(puzzle.entries.map((e, i) => ({ e, i })).filter((x) => x.e.dir === 1));
   const dirWord = (d: 0 | 1) => (d === 0 ? 'Across' : 'Down');
   const filledEntry = (i: number) => play.entryCells(puzzle, i).every((c) => st.g[c] !== '.');
+
+  /** Cursor moves: saved while playing, kept in the component once the puzzle is done. */
+  function go(next: CwState): void {
+    jump = null;
+    if (ctx.done) {
+      if (next !== nav) view = { sel: next.sel, dir: next.dir };
+    } else commit(next);
+  }
 
   /** Send a move to the shell, and pop any entry this move just got right. */
   function commit(next: CwState): void {
@@ -35,19 +49,32 @@
       popping = [...new Set([...popping, ...fresh])];
       ctx.haptic('ok');
     }
+    if (next.g !== st.g && !next.g.includes('.') && !play.isComplete(puzzle, next)) {
+      // full but not right: say so, without charging a hint (Check does that)
+      ctx.haptic('err');
+      toast('All filled in, but something is not right yet');
+    }
     update(next);
   }
 
   function onkey(k: string): void {
     if (ctx.done || menu) return;
-    if (k === 'Backspace') commit(play.backspace(puzzle, st));
-    else if (k === 'Enter') commit(play.stepClue(puzzle, st, 1));
-    else commit(play.typeLetter(puzzle, st, k));
+    if (k === 'Backspace') {
+      const back = play.undoJump(puzzle, st, jump);
+      jump = null;
+      commit(back ?? play.backspace(puzzle, st));
+    } else if (k === 'Enter') go(play.stepClue(puzzle, nav, 1));
+    else {
+      const next = play.typeLetter(puzzle, st, k);
+      const j = play.jumpOf(puzzle, st, next);
+      commit(next);
+      jump = j;
+    }
   }
 
   function tap(cell: number, e: MouseEvent & { currentTarget: HTMLButtonElement }): void {
     if (e.detail > 0) e.currentTarget.blur(); // keep physical keys going to the game, not to a focused button
-    if (!ctx.done) commit(play.tapCell(puzzle, st, cell));
+    go(play.tapCell(puzzle, nav, cell));
   }
 
   /** Mouse clicks must not leave focus on a button, where a later Space or Enter would press it again. */
@@ -57,7 +84,7 @@
   }
 
   function physical(e: KeyboardEvent): void {
-    if (ctx.done || ui.modalCount > 0 || menu || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    if (ui.modalCount > 0 || menu || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     // Tab and Space belong to the page when a link or button has focus; with the game focused they drive the clues.
@@ -66,13 +93,13 @@
     const a = arrows[e.key];
     if (a) {
       e.preventDefault();
-      commit(play.arrow(puzzle, st, a[0], a[1]));
+      go(play.arrow(puzzle, nav, a[0], a[1]));
     } else if (e.key === 'Tab' && free) {
       e.preventDefault();
-      commit(play.stepClue(puzzle, st, e.shiftKey ? -1 : 1));
+      go(play.stepClue(puzzle, nav, e.shiftKey ? -1 : 1));
     } else if (e.key === ' ' && free) {
       e.preventDefault();
-      commit(play.toggleDir(st));
+      go(play.toggleDir(nav));
     }
   }
 
@@ -107,7 +134,7 @@
 
   function pickEntry(i: number): void {
     menu = null;
-    commit(play.selectEntry(puzzle, st, i));
+    go(play.selectEntry(puzzle, nav, i));
   }
 
   const cellLabel = (i: number): string => {
@@ -130,8 +157,8 @@
             type="button"
             tabindex="-1"
             class="cell"
-            class:sel={i === st.sel}
-            class:word={i !== st.sel && inWord.has(i)}
+            class:sel={i === nav.sel}
+            class:word={i !== nav.sel && inWord.has(i)}
             class:wrong={st.f[i] === 'x'}
             class:shown={st.f[i] === 'r'}
             class:pop={popping.includes(i)}
@@ -139,10 +166,9 @@
             class:shake={shake > 0 && st.f[i] === 'x'}
             style="--d:{Math.floor(i / 5) + (i % 5)}"
             aria-label={cellLabel(i)}
-            aria-current={i === st.sel ? 'true' : undefined}
+            aria-current={i === nav.sel ? 'true' : undefined}
             data-testid="cell-{i}"
             data-letter={letter}
-            disabled={ctx.done}
             onclick={(e) => tap(i, e)}
             onanimationend={() => (popping = popping.filter((c) => c !== i))}
           >
@@ -161,7 +187,7 @@
   </div>
 
   <div class="cluebar">
-    <button type="button" class="nav" aria-label="Previous clue" disabled={ctx.done} onclick={(e) => press(e, () => commit(play.stepClue(puzzle, st, -1)))} data-testid="clue-prev">‹</button>
+    <button type="button" class="nav" aria-label="Previous clue" onclick={(e) => press(e, () => go(play.stepClue(puzzle, nav, -1)))} data-testid="clue-prev">‹</button>
     <button type="button" class="clue" aria-label="Current clue; opens the clue list" onclick={(e) => press(e, () => (menu = 'clues'))} data-testid="clue-bar">
       {#if entry}
         {#key cur}
@@ -170,7 +196,7 @@
         {/key}
       {/if}
     </button>
-    <button type="button" class="nav" aria-label="Next clue" disabled={ctx.done} onclick={(e) => press(e, () => commit(play.stepClue(puzzle, st, 1)))} data-testid="clue-next">›</button>
+    <button type="button" class="nav" aria-label="Next clue" onclick={(e) => press(e, () => go(play.stepClue(puzzle, nav, 1)))} data-testid="clue-next">›</button>
   </div>
 
   <Keyboard {onkey} enterLabel="Next" disabled={ctx.done} />
@@ -237,10 +263,6 @@
       background-color 0.12s ease-out,
       border-color 0.12s ease-out;
   }
-  .cell:disabled {
-    opacity: 1;
-    color: var(--text);
-  }
   .block {
     background: var(--text);
     background: light-dark(var(--text), var(--bg-outer));
@@ -297,7 +319,7 @@
     position: absolute;
     top: 2px;
     left: 4px;
-    font-size: clamp(0.58rem, 3.6cqmin, 0.85rem);
+    font-size: clamp(0.65rem, 3.6cqmin, 0.85rem);
     font-weight: 600;
     line-height: 1;
     opacity: 0.8;
@@ -451,6 +473,22 @@
   }
   .row.on {
     background: color-mix(in srgb, var(--accent) 20%, var(--surface));
+  }
+
+  /* short phones: give the height back to the grid so its cells stay near the 44 px tap size */
+  @media (max-height: 700px) {
+    .tools {
+      padding-bottom: 2px;
+    }
+    .cluebar {
+      min-height: 52px;
+    }
+    .clue {
+      padding: 2px;
+    }
+    .ct {
+      font-size: 0.95rem;
+    }
   }
 
   @keyframes type {

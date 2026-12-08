@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { dailySeed } from '../core/daily';
 import game from './index';
-import { bankSize, clueOf } from './generate';
+import { bankSize, clueOf, sameRoot } from './generate';
 import { EXTENDED, OPEN_GRID, PATTERNS, PRIMARY, SIZE, patternProblem, slotsOf } from './grid';
 import * as play from './play';
 import type { CwPuzzle, CwState } from './types';
@@ -44,6 +44,8 @@ function problems(p: CwPuzzle): string[] {
     if (new RegExp(String.raw`\b${e.answer}`, 'i').test(e.clue)) out.push(`clue contains answer ${e.answer}`);
     if (p.nums[e.start] !== e.num || e.num < 1) out.push('numbering');
   }
+  const answers = [...seen];
+  for (const [i, a] of answers.entries()) for (const b of answers.slice(i + 1)) if (sameRoot(a, b)) out.push(`same root ${a}/${b}`);
   for (let i = 0; i < 25; i++) if (p.solution[i] !== '#' && cover[i] !== 2) out.push(`cell ${i} not checked both ways`);
   const nums = p.entries.filter((e) => e.dir === 0).map((e) => e.num);
   if (nums.some((n, i) => i > 0 && n <= (nums[i - 1] as number))) out.push('across order');
@@ -86,16 +88,23 @@ describe('generation', () => {
     expect(new Set([1, 2, 3, 4, 5, 6].map((s) => gen(s).solution)).size).toBeGreaterThan(4);
   });
   it('1,000 seeds all yield valid, fully clued grids', { timeout: 180_000 }, () => {
+    gen(1);
     const bad: string[] = [];
     const patterns = new Set<number>();
+    let worst = 0;
     for (const seed of SEEDS_1000) {
+      const t = performance.now();
       const p = gen(seed);
+      worst = Math.max(worst, performance.now() - t);
       patterns.add(p.pattern);
+      if (p.pattern >= PRIMARY.length) bad.push(`${seed}: used an extended pattern`);
       const pr = problems(p);
       if (pr.length) bad.push(`${seed}: ${pr.join('; ')}`);
     }
     expect(bad).toEqual([]);
     expect(patterns.size).toBeGreaterThanOrEqual(5);
+    console.log(`crossword 1,000 random seeds: slowest fill ${worst.toFixed(1)} ms`);
+    expect(worst).toBeLessThan(200);
   });
   it('365 consecutive daily seeds each fill in under 200 ms', { timeout: 120_000 }, () => {
     gen(1); // builds the word index once; that is start-up, not a puzzle
@@ -107,13 +116,31 @@ describe('generation', () => {
       const p = gen(dailySeed('crossword', day));
       times.push(performance.now() - t);
       expect(problems(p), day).toEqual([]);
+      expect(p.pattern, `${day} uses an extended pattern`).toBeLessThan(PRIMARY.length); // 0 to 4 blocks, as specified
     }
     const s = [...times].sort((a, b) => a - b);
     console.log(`crossword daily fill, 365 days: median ${s[182]!.toFixed(1)} ms, p95 ${s[346]!.toFixed(1)} ms, max ${s[364]!.toFixed(1)} ms`);
     expect(s[364]!).toBeLessThan(200);
   });
-  it('pins three seeds to genVersion 1', () => {
-    expect(game.genVersion).toBe(1);
+  it('a year of dailies rarely repeats a grid, and no answer dominates', { timeout: 120_000 }, () => {
+    // About 40,000 grids exist at 0-4 blocks with this bank, and a few short words sit in a big share of them, so some
+    // repeats are certain (tools/extra.txt says why); this guards against the search narrowing further.
+    const d0 = Date.UTC(2026, 11, 8);
+    const grids = new Set<string>();
+    const count = new Map<string, number>();
+    for (let d = 0; d < 365; d++) {
+      const day = new Date(d0 + d * 864e5).toISOString().slice(0, 10);
+      const p = gen(dailySeed('crossword', day));
+      grids.add(p.solution);
+      for (const e of p.entries) count.set(e.answer, (count.get(e.answer) ?? 0) + 1);
+    }
+    const top = [...count].sort((a, b) => b[1] - a[1])[0] as [string, number];
+    console.log(`crossword 365 dailies from 2026-12-08: ${grids.size} distinct grids, commonest answer ${top[0]} on ${top[1]} days`);
+    expect(grids.size).toBeGreaterThanOrEqual(335);
+    expect(top[1]).toBeLessThanOrEqual(55);
+  });
+  it('pins three seeds to genVersion 2', () => {
+    expect(game.genVersion).toBe(2);
     // The grid depends on the word list (the clue bank's keys): after rebuilding the bank run `vitest -u` and bump genVersion if players had saves.
     const view = (seed: number) => {
       const p = gen(seed);
@@ -157,9 +184,9 @@ describe('play rules', () => {
     expect(s.g[s.sel]).toBe('.');
     expect(s.moves).toBe(first.len);
   });
-  it('typing on a full grid keeps the cursor and a revealed cell is locked', () => {
+  it('typing on a full grid stays inside the entry and a revealed cell is locked', () => {
     let s = solve(fresh());
-    expect(play.typeLetter(p, s, 'z').sel).toBe(s.sel);
+    expect(play.currentEntry(p, play.typeLetter(p, s, 'z'))).toBe(play.currentEntry(p, s));
     s = play.reveal(p, fresh(), 'letter').state;
     const locked = play.typeLetter(p, s, s.g[s.sel] === 'a' ? 'b' : 'a');
     expect(locked.g[s.sel]).toBe(p.solution[s.sel]);
@@ -181,6 +208,49 @@ describe('play rules', () => {
     expect(s.sel).toBe(cells[0]);
     expect(s.g[cells[0]!]).toBe('.');
     expect(play.backspace(p, s)).toBe(s); // at the start of an entry with nothing to clear
+  });
+  it('correcting a letter in a finished word stays in that word', () => {
+    const cells = play.entryCells(p, 0);
+    let s = typeAll(play.selectEntry(p, fresh(), 0), first.answer);
+    expect(play.currentEntry(p, s)).not.toBe(0); // the entry was finished, so the cursor moved on
+    s = { ...s, sel: cells[1]!, dir: first.dir };
+    s = play.typeLetter(p, s, first.answer[1] === 'q' ? 'z' : 'q'); // a correction
+    expect(play.currentEntry(p, s)).toBe(0);
+    expect(s.sel).toBe(cells[2]); // next cell of the same entry
+    s = play.typeLetter(p, { ...s, sel: cells[first.len - 1]! }, 'q'); // last cell: stays put
+    expect(s.sel).toBe(cells[first.len - 1]);
+    expect(play.currentEntry(p, s)).toBe(0);
+  });
+  it('typing the last empty cell of an entry still jumps to the next clue', () => {
+    const cells = play.entryCells(p, 0);
+    let s = typeAll(play.selectEntry(p, fresh(), 0), first.answer.slice(0, -1));
+    expect(s.sel).toBe(cells[first.len - 1]);
+    s = play.typeLetter(p, s, first.answer.at(-1)!);
+    expect(play.currentEntry(p, s)).not.toBe(0);
+  });
+  it('backspace right after a jump returns to the letter just typed', () => {
+    const cells = play.entryCells(p, 0);
+    const before = typeAll(play.selectEntry(p, fresh(), 0), first.answer.slice(0, -1));
+    const after = play.typeLetter(p, before, 'q');
+    const j = play.jumpOf(p, before, after);
+    expect(j).toEqual({ cell: cells[first.len - 1], dir: first.dir, at: after.sel });
+    const undone = play.undoJump(p, after, j)!;
+    expect(undone.sel).toBe(cells[first.len - 1]);
+    expect(undone.dir).toBe(first.dir);
+    expect(undone.g[cells[first.len - 1]!]).toBe('.');
+    for (const c of cells.slice(0, -1)) expect(undone.g[c]).toBe(after.g[c]); // the rest of the word is untouched
+    expect(play.undoJump(p, { ...after, sel: cells[0]! }, j)).toBeNull(); // the cursor moved on: ordinary backspace
+    expect(play.undoJump(p, after, null)).toBeNull();
+    // a keystroke that stays inside its entry makes no jump
+    expect(play.jumpOf(p, fresh(), play.typeLetter(p, fresh(), 'q'))).toBeNull();
+    // a revealed letter is not cleared
+    const shown = play.reveal(p, { ...before, sel: cells[first.len - 1]! }, 'letter').state;
+    const afterShown = play.typeLetter(p, { ...shown, sel: cells[first.len - 1]! }, 'q');
+    expect(play.undoJump(p, afterShown, { cell: cells[first.len - 1]!, dir: first.dir, at: afterShown.sel })!.g[cells[first.len - 1]!]).toBe(p.solution[cells[first.len - 1]!]);
+  });
+  it('words that are the same root plus a suffix are recognised', () => {
+    for (const [a, b] of [['eat', 'eater'], ['rule', 'rules'], ['age', 'aged'], ['eye', 'eyes'], ['time', 'times'], ['rule', 'ruler']]) expect(sameRoot(a!, b!)).toBe(true);
+    for (const [a, b] of [['eat', 'east'], ['tea', 'team'], ['yes', 'yes'], ['bat', 'batch'], ['sea', 'ocean']]) expect(sameRoot(a!, b!)).toBe(false);
   });
   it('tapping the selected cell switches direction; another cell moves the cursor; a block does nothing', () => {
     const s = fresh();

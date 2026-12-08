@@ -12,7 +12,7 @@ const BANK = bank as unknown as Record<string, [string, string]>;
 const NODE_LIMIT = 300;
 const TRY_PER_SLOT = 40;
 /** Attempts that use only PRIMARY patterns before EXTENDED ones join the rotation. */
-const PRIMARY_ONLY_ATTEMPTS = 8;
+const PRIMARY_ONLY_ATTEMPTS = 60;
 const MAX_ATTEMPTS = 400;
 
 interface Index {
@@ -41,6 +41,14 @@ function index(): Index {
 
 export const bankSize = (): number => Object.keys(BANK).length;
 export const clueOf = (word: string): [string, string] | undefined => BANK[word];
+
+const SUFFIXES = ['s', 'es', 'd', 'ed', 'r', 'er', 'y'];
+
+/** Is one word the other plus a plain suffix (eat/eater, rule/rules)? Such a pair reads as a construction error. */
+export function sameRoot(a: string, b: string): boolean {
+  const [s, l] = a.length <= b.length ? [a, b] : [b, a];
+  return l.length > s.length && l.startsWith(s) && SUFFIXES.includes(l.slice(s.length));
+}
 
 /** Backtracking fill: most-constrained slot first, candidates from the letter-position index. Returns 25 chars or null. */
 function fill(pattern: string, slots: Slot[], r: Rng, memo: Map<string, string[]>): string | null {
@@ -94,7 +102,7 @@ function fill(pattern: string, slots: Slot[], r: Rng, memo: Map<string, string[]
     }
     if (bestI < 0 || !bestC) return true;
     const slot = slots[bestI] as Slot;
-    const options = r.shuffle(bestC.filter((w) => !used.has(w))).slice(0, TRY_PER_SLOT);
+    const options = r.shuffle(bestC.filter((w) => !used.has(w) && ![...used].some((u) => sameRoot(u, w)))).slice(0, TRY_PER_SLOT);
     done[bestI] = true;
     for (const w of options) {
       const prev = slot.cells.map((c) => grid[c] as string);

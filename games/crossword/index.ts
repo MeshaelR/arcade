@@ -6,7 +6,7 @@ import { initialState, isComplete, progress, validState } from './play';
 import type { CwPuzzle, CwState } from './types';
 
 /** Bump when a seed's grid or clues change (the word list, patterns, fill budget, clue pick) or CwState changes shape. */
-const GEN_VERSION = 1;
+const GEN_VERSION = 2;
 
 function clock(ms: number): string {
   const t = Math.max(0, Math.round(ms / 1000));
