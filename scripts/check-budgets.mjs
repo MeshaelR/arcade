@@ -40,6 +40,8 @@ for (const id of ids) {
   const chunks = assets.filter((a) => a.startsWith(`game-${id}-`) && a.endsWith('.js'));
   if (chunks.length === 0) fail.push(`no lazy chunk for game "${id}"`);
   for (const c of chunks) if (initial.has(`assets/${c}`)) fail.push(`game chunk ${c} is in the initial route`);
+  const gz = chunks.reduce((n, c) => n + gzipSync(readFileSync(join(dist, 'assets', c))).length, 0);
+  console.log(`  game ${id}: ${kb(gz)} gzipped (${chunks.length} chunk${chunks.length === 1 ? '' : 's'})`);
 }
 console.log(`game chunks: ${ids.length} games, all lazy: ${fail.every((f) => !f.includes('game')) ? 'yes' : 'NO'}`);
 

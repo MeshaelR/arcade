@@ -9,3 +9,11 @@ test-results/
 *.sqlite-shm
 .env
 *.log
+
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+data/
+*.tsbuildinfo
+.env.*
