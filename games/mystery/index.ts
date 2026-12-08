@@ -34,7 +34,7 @@ function validate(p: AlibiPuzzle, state: unknown): state is AlibiState {
 
 const game: GameLogic<AlibiPuzzle, AlibiState> = {
   ...meta,
-  genVersion: 1,
+  genVersion: 2,
   generate,
   initialState: freshState,
   validate,

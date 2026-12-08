@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { accuse, autoCrossed, cellIndex, closedUnsolved, freshState, shown, tapCell, ticks, toggleUsed, undo, UNDO_CAP, useHint } from './board';
 import { ITEMS, ROOMS, SETTINGS, SUSPECTS } from './data';
-import { clueKind, generate, lastBuild, VARIANTS } from './generate';
+import { clueKind, generate, lastBuild, namedTooSoon, VARIANTS } from './generate';
 import game from './index';
 import { solve, fromSolution } from './solver';
 import type { Dims } from './solver';
-import type { AlibiPuzzle, Clue } from './types';
+import type { AlibiPuzzle, Clue, ClueKind } from './types';
 
 declare const performance: { now(): number };
 declare const console: { log(...a: unknown[]): void };
@@ -50,6 +50,7 @@ function perms(n: number): number[][] {
 
 /** Brute force over every possible case file: how many satisfy all the clues? */
 function bruteCount(p: AlibiPuzzle, clues: Clue[]): number {
+  clues = [...p.given, ...clues];
   const ps = perms(p.n);
   let count = 0;
   const rec = (c: number, sol: number[][]) => {
@@ -94,6 +95,8 @@ describe.each(Object.keys(VARIANTS))('generator: %s', (variant) => {
   it(`builds valid, unique, minimal cases across ${SEEDS} seeds`, { timeout: 280_000 }, () => {
     const times: number[] = [];
     const sizes = new Set<number>();
+    const seen = new Set<ClueKind>();
+    let withNegative = 0;
     let fallbacks = 0;
     let retried = 0;
     for (let i = 0; i < SEEDS; i++) {
@@ -115,40 +118,50 @@ describe.each(Object.keys(VARIANTS))('generator: %s', (variant) => {
       expect(new Set(p.suspects.map((s) => s.emoji)).size).toBe(p.n);
       for (const cat of p.cats) expect(new Set(cat.values.map((v) => v.name)).size).toBe(p.n);
 
-      // every clue is true in the solution
-      for (const cl of p.clues) expect(holdsIn(p, cl, p.solution), `${seed}: ${cl.text}`).toBe(true);
+      // every clue, and every fact the crime line gives, is true in the solution
+      for (const cl of [...p.clues, ...p.given]) expect(holdsIn(p, cl, p.solution), `${seed}: ${cl.text}`).toBe(true);
+      expect(p.given.length).toBe(1);
+      expect(p.crimeCats.length).toBe(2);
 
-      // exactly one solution, and it is the intended one
-      const all = solve(d, p.clues, 2);
+      // exactly one solution (crime line included), and it is the intended one
+      const all = solve(d, [...p.given, ...p.clues], 2);
       expect(all.complete).toBe(true);
       expect(all.count, `seed ${seed} not unique`).toBe(1);
       const truth = fromSolution(d, p.solution);
       expect(all.solutions[0]!.val).toEqual(truth.val);
 
-      // no redundant clue: dropping any one lets a second solution in
+      // no redundant clue: dropping any one lets a second solution in, even with the crime line known
       for (let j = 0; j < p.clues.length; j++) {
-        const rest = p.clues.filter((_, x) => x !== j);
+        const rest = [...p.given, ...p.clues.filter((_, x) => x !== j)];
         expect(solve(d, rest, 2).count, `seed ${seed}: clue ${j} is redundant`).toBeGreaterThanOrEqual(2);
       }
 
-      // the crime line singles out one suspect: nobody else shares any of the culprit's values
-      for (let s = 0; s < p.n; s++) {
-        if (s === p.culprit) continue;
-        for (let c = 0; c < p.cats.length; c++) expect(p.solution[c]![s]).not.toBe(p.solution[c]![p.culprit]);
-      }
-      for (const [c, cat] of p.cats.entries()) expect(p.crime.toLowerCase()).toContain(cat.values[p.solution[c]![p.culprit]!]!.name.toLowerCase());
+      // the crime line singles out the culprit: they are the only suspect holding every value it states
+      const holders = [...Array(p.n).keys()].filter((s) => p.crimeCats.every((c) => p.solution[c - 1]![s] === p.solution[c - 1]![p.culprit]));
+      expect(holders).toEqual([p.culprit]);
+      for (const c of p.crimeCats) expect(p.crime.toLowerCase()).toContain(p.cats[c - 1]!.values[p.solution[c - 1]![p.culprit]!]!.name.toLowerCase());
+      // ...and no clue merely repeats it (a clue that restates the crime line would be redundant, checked above)
+      // ...and the culprit cannot be named from the crime line plus one clue (easy) or any two clues (normal, hard)
+      expect(namedTooSoon(d, p.given, p.clues, p.culprit, cfg.nameSize), `seed ${seed}: culprit named too soon`).toBe(false);
       expect(p.epilogue).toContain(p.suspects[p.culprit]!.name);
 
       // quality bar
       const kinds = p.clues.map(clueKind);
+      for (const k of kinds) seen.add(k);
+      if (kinds.some((k) => k === 'no' || k === 'linkedNo')) withNegative++;
       expect(kinds.filter((k) => k === 'yes').length).toBeLessThanOrEqual(cfg.yesCap);
+      // nothing dressed up as a direct clue: a time bound must leave at least two possible hours
+      for (const cl of p.clues) {
+        if (cl.t === 'lt') expect(cl.k, `seed ${seed}: ${cl.text}`).toBeGreaterThanOrEqual(2);
+        if (cl.t === 'gt') expect(p.n - 1 - cl.k, `seed ${seed}: ${cl.text}`).toBeGreaterThanOrEqual(2);
+      }
+      expect(kinds.filter((k) => k === 'no' || k === 'linkedNo').length).toBeGreaterThanOrEqual(cfg.negMin);
       expect(p.clues.length).toBeGreaterThanOrEqual(cfg.minClues);
       expect(p.clues.length).toBeLessThanOrEqual(cfg.maxClues);
-      if (variant !== 'easy') {
-        const reasoning = kinds.filter((k) => k !== 'yes' && k !== 'no').length;
-        expect(reasoning).toBeGreaterThanOrEqual(Math.ceil(p.clues.length * (1 - cfg.maxDirect)));
-        expect(p.timeCat).toBeGreaterThan(0);
-      }
+      const reasoning = kinds.filter((k) => k !== 'yes' && k !== 'no').length;
+      expect(reasoning).toBeGreaterThanOrEqual(p.clues.length - Math.ceil(p.clues.length * cfg.maxDirect));
+      if (variant !== 'easy') expect(p.timeCat).toBeGreaterThan(0);
+      if (p.timeCat > 0) for (const v of p.cats[p.timeCat - 1]!.values) expect(v.short).toMatch(/^\d{1,2} [ap]m$/);
       for (const cl of p.clues) {
         expect(cl.text).toMatch(/^[A-Z].*[.]$/);
         expect(cl.text).not.toMatch(/undefined|NaN|\s{2}/);
@@ -158,6 +171,9 @@ describe.each(Object.keys(VARIANTS))('generator: %s', (variant) => {
     const avg = times.reduce((a, b) => a + b, 0) / times.length;
     const p99 = times[Math.floor(times.length * 0.99)]!;
     console.log(`${variant}: ${SEEDS} seeds, gen avg ${avg.toFixed(1)} ms, p99 ${p99.toFixed(0)} ms, max ${times[times.length - 1]!.toFixed(0)} ms, clue counts ${[...sizes].sort((a, b) => a - b).join('/')}, retried ${retried}, fallback ${fallbacks}`);
+    // every kind of clue turns up somewhere, and negative clues are common, not freak events
+    for (const k of ['yes', 'no', 'linked', 'linkedNo', 'order', 'either', 'nor'] as const) expect(seen.has(k), `${variant}: no ${k} clue in ${SEEDS} seeds`).toBe(true);
+    if (cfg.negMin > 0) expect(withNegative).toBe(SEEDS);
     expect(fallbacks).toBe(0);
     expect(avg).toBeLessThan(150);
     expect(p99).toBeLessThan(1500);
@@ -327,4 +343,78 @@ describe('board rules', () => {
     expect(game.summary!(p, freshState(p))).toBe(`0/${n * p.cats.length}`);
     expect(cellIndex(p, p.cats.length - 1, n - 1, n - 1)).toBe(p.cats.length * n * n - 1);
   });
+});
+
+describe('hints skip what the player has already worked out', () => {
+  const p = generate(48213, 'normal');
+  const n = p.n;
+
+  it('does not reveal a square whose row has been crossed down to one', () => {
+    let s = freshState(p);
+    const v0 = p.solution[0]![0]!;
+    for (let v = 0; v < n; v++) if (v !== v0) s = tapCell(p, s, 0, 0, v); // cross every other square of row 0, tick nothing
+    const h = useHint(p, s)!;
+    expect(`${h.cell.b}-${h.cell.s}`).not.toBe('0-0');
+    expect(p.solution[h.cell.b]![h.cell.s]).toBe(h.cell.v);
+    expect(shown(p, h.state, h.cell.b, h.cell.s, h.cell.v)).toBe(2);
+  });
+
+  it('does not reveal a square whose column has been crossed down to one', () => {
+    let s = freshState(p);
+    const v0 = p.solution[0]![0]!;
+    for (let r = 1; r < n; r++) s = tapCell(p, s, 0, r, v0);
+    const h = useHint(p, s)!;
+    expect(`${h.cell.b}-${h.cell.s}`).not.toBe('0-0');
+  });
+
+  it('falls back to a worked-out square when nothing else is left', () => {
+    let s = freshState(p);
+    for (let b = 0; b < p.cats.length; b++) for (let r = 0; r < n; r++) for (let v = 0; v < n; v++) if (v !== p.solution[b]![r]) s = tapCell(p, s, b, r, v);
+    const h = useHint(p, s)!; // every row is crossed down to one, so any answer is "worked out"
+    expect(p.solution[h.cell.b]![h.cell.s]).toBe(h.cell.v);
+  });
+
+  it('starts in the block the player is working in', () => {
+    const h = useHint(p, freshState(p), 2)!;
+    expect(h.cell.b).toBe(2);
+    expect(useHint(p, freshState(p))!.cell.b).toBe(0);
+  });
+});
+
+describe('generated English', () => {
+  it('uses the right verb, preposition and punctuation', () => {
+    const hotel = SETTINGS.find((s) => s.plural)!;
+    expect(hotel.loot).toContain('pearls');
+    for (const st of SETTINGS) for (const line of [st.loot, st.coda, st.scene, st.title]) expect(line).not.toMatch(/[‘’“”]/);
+    let terrace = 0;
+    let pearls = 0;
+    for (let i = 0; i < 300; i++) {
+      const p = generate(seedAt(i), ['easy', 'normal', 'hard'][i % 3]!);
+      const all = [p.crime, p.epilogue, ...p.clues.map((c) => c.text)];
+      for (const t of all) {
+        expect(t).not.toMatch(/\bin the Terrace\b/);
+        expect(t).not.toMatch(/\b(pearls was|pearls vanished was)\b/);
+        expect(t).not.toMatch(/all evening/);
+        expect(t).not.toMatch(/[‘’“”]/);
+        if (/\bon the Terrace\b/.test(t)) terrace++;
+      }
+      if (p.settingId === 'hotel') {
+        pearls++;
+        expect(p.crime).toMatch(/^The bride's pearls (were stolen|were taken|vanished)/);
+      }
+    }
+    expect(terrace).toBeGreaterThan(0);
+    expect(pearls).toBeGreaterThan(0);
+  }, 60_000);
+
+  it('time headers are short, midnight and noon included', () => {
+    const times = new Set<string>();
+    for (let i = 0; i < 250; i++) {
+      const p = generate(seedAt(i), 'hard');
+      if (p.timeCat) for (const v of p.cats[p.timeCat - 1]!.values) times.add(`${v.name}=${v.short}`);
+    }
+    expect(times.has('midnight=12 am')).toBe(true);
+    expect(times.has('noon=12 pm')).toBe(true);
+    for (const t of times) expect(t.split('=')[1]).toMatch(/^\d{1,2} [ap]m$/);
+  }, 120_000);
 });

@@ -4,6 +4,11 @@
  *   1. grow a clue set counterexample-by-counterexample until the solver finds no other solution, and
  *   2. drop every clue whose removal still leaves the solution unique (so none is redundant).
  * A configuration that misses its quality bar is retried with a derived seed (bounded).
+ *
+ * The crime line is part of the puzzle, not decoration: it states the culprit's value in two categories (both,
+ * on easy), which tells the player those two belong to one person. That link is a GIVEN: the solver always
+ * includes it, so no clue restates it and minimisation counts it. The quality bar also refuses a case where the
+ * crime line plus any one (easy) or any two (normal, hard) clues already name the culprit without a grid.
  */
 import { hashSeed, rng } from '../core/prng';
 import type { Rng } from '../core/prng';
@@ -11,7 +16,7 @@ import { ITEMS, ROOMS, SETTINGS, SUSPECTS } from './data';
 import type { PlaceDef } from './data';
 import { solve, evalClue, fromSolution, newAssign } from './solver';
 import type { Assign, Dims } from './solver';
-import { clueText, crimeLine, epilogue, hourLabel } from './text';
+import { clueText, crimeLine, epilogue, hourLabel, hourShort } from './text';
 import type { TextCtx } from './text';
 import type { AlibiPuzzle, CatKind, Category, Clue, ClueKind, ClueType, Ref } from './types';
 import { ref } from './types';
@@ -25,17 +30,21 @@ export interface VariantCfg {
   maxClues: number;
   /** Share of the final clues that may be plain direct yes/no clues. */
   maxDirect: number;
+  /** The crime line plus up to this many clues must leave at least two possible culprits. */
+  nameSize: number;
+  /** At least this many "X was not ..." clues (direct or linked). */
+  negMin: number;
   weight: Record<ClueKind, number>;
 }
 
 export const VARIANTS: Record<string, VariantCfg> = {
-  easy: { n: 4, k: 2, yesCap: 99, minClues: 4, maxClues: 9, maxDirect: 1, weight: { yes: 3, no: 1.2, linked: 1.2, linkedNo: 0.6, order: 1, either: 0.8, nor: 0.8 } },
-  normal: { n: 4, k: 3, yesCap: 1, minClues: 6, maxClues: 13, maxDirect: 0.45, weight: { yes: 1, no: 0.6, linked: 2.5, linkedNo: 1.2, order: 2.5, either: 2, nor: 1.6 } },
-  hard: { n: 5, k: 3, yesCap: 1, minClues: 9, maxClues: 19, maxDirect: 0.4, weight: { yes: 1, no: 0.5, linked: 2.5, linkedNo: 1.2, order: 2.5, either: 2, nor: 1.6 } },
+  easy: { n: 4, k: 2, yesCap: 3, minClues: 4, maxClues: 9, maxDirect: 0.7, nameSize: 1, negMin: 0, weight: { yes: 2, no: 2.4, linked: 1.4, linkedNo: 2.4, order: 1.2, either: 1, nor: 1 } },
+  normal: { n: 4, k: 3, yesCap: 1, minClues: 6, maxClues: 13, maxDirect: 0.45, nameSize: 2, negMin: 1, weight: { yes: 1, no: 2.4, linked: 2, linkedNo: 3, order: 2, either: 1.6, nor: 1.4 } },
+  hard: { n: 5, k: 3, yesCap: 1, minClues: 9, maxClues: 19, maxDirect: 0.4, nameSize: 2, negMin: 1, weight: { yes: 1, no: 2.2, linked: 2, linkedNo: 3, order: 2, either: 1.6, nor: 1.4 } },
 };
 
 const CAT_LABEL: Record<CatKind, string> = { room: 'Where', item: 'Carrying', time: 'Seen at' };
-const MAX_ATTEMPTS = 8;
+const MAX_ATTEMPTS = 12;
 
 export function clueKind(c: Clue): ClueKind {
   switch (c.t) {
@@ -74,10 +83,11 @@ export function buildPool(d: Dims, truth: Assign, r: Rng): Clue[] {
   if (time) {
     const nt = refs.filter((x) => x >> 3 !== time);
     for (const x of nt) {
-      for (let kk = 1; kk <= n - 1; kk++) {
+      // "before the first-but-one hour" and "after the last-but-one" pin one slot: that is a direct clue in disguise
+      for (let kk = 2; kk <= n - 1; kk++) {
         if (tm(x) < kk) out.push(mk('lt', x, -1, -1, kk));
       }
-      for (let kk = 0; kk <= n - 2; kk++) {
+      for (let kk = 0; kk <= n - 3; kk++) {
         if (tm(x) > kk) out.push(mk('gt', x, -1, -1, kk));
       }
       for (const y of nt) {
@@ -125,6 +135,30 @@ function randomAssign(d: Dims, r: Rng): Assign {
 
 const sameAssign = (a: Assign, b: Assign): boolean => a.val.every((v, i) => v === b.val[i]);
 
+/**
+ * Could the crime line plus these clues alone (no grid work) point at just one suspect? True when every
+ * other suspect is impossible as the culprit, i.e. nobody else can hold the crime line's values.
+ */
+export function namesCulprit(d: Dims, given: Clue[], subset: Clue[], culprit: number): boolean {
+  const crimeRef = given[0]!.a;
+  for (let s = 0; s < d.n; s++) {
+    if (s === culprit) continue;
+    const res = solve(d, [...given, ...subset, mk('eq', ref(0, s), crimeRef)], 1, undefined, 60_000);
+    if (!res.complete || res.count > 0) return false;
+  }
+  return true;
+}
+
+/** True when some set of at most `size` clues (1 or 2) names the culprit together with the crime line. */
+export function namedTooSoon(d: Dims, given: Clue[], clues: Clue[], culprit: number, size: number): boolean {
+  for (let i = 0; i < clues.length; i++) {
+    if (namesCulprit(d, given, [clues[i]!], culprit)) return true;
+    if (size < 2) continue;
+    for (let j = i + 1; j < clues.length; j++) if (namesCulprit(d, given, [clues[i]!, clues[j]!], culprit)) return true;
+  }
+  return false;
+}
+
 export interface BuildStats {
   attempts: number;
   clues: number;
@@ -143,12 +177,11 @@ function tryBuild(seed: number, variant: string, last: boolean): { puzzle: Alibi
   const rooms = ROOMS.filter((x) => !setting.noRooms.includes(x.name));
   const hour0 = r.pick(setting.hours);
   const cats: Category[] = kinds.map((kind) => {
-    const place = (p: PlaceDef) => ({ name: p.name, short: p.short, emoji: p.emoji });
+    const place = (p: PlaceDef) => ({ name: p.name, short: p.short, emoji: p.emoji, ...(p.prep ? { prep: p.prep } : {}) });
     if (kind === 'room') return { kind, label: CAT_LABEL.room, values: r.shuffle(rooms).slice(0, n).map(place) };
     if (kind === 'item') return { kind, label: CAT_LABEL.item, values: r.shuffle(ITEMS).slice(0, n).map(place) };
     const values = Array.from({ length: n }, (_, i) => {
-      const label = hourLabel(hour0 + i);
-      return { name: label, short: label, emoji: '🕒' };
+      return { name: hourLabel(hour0 + i), short: hourShort(hour0 + i), emoji: '🕒' };
     });
     return { kind, label: CAT_LABEL.time, values };
   });
@@ -159,6 +192,14 @@ function tryBuild(seed: number, variant: string, last: boolean): { puzzle: Alibi
   const solution: number[][] = [];
   for (let c = 1; c <= k; c++) solution.push(Array.from({ length: n }, (_, s) => truth.val[c * n + s]!));
   const culprit = r.int(n);
+  // The crime line states the culprit's values in two categories (both when there are only two); that link is a given.
+  let crimeCats = Array.from({ length: k }, (_, i) => i + 1);
+  if (k === 3) {
+    const drop = r.int(3) + 1;
+    crimeCats = crimeCats.filter((c) => c !== drop);
+  }
+  const culpritRef = (c: number): Ref => ref(c, solution[c - 1]![culprit]!);
+  const given: Clue[] = [mk('eq', culpritRef(crimeCats[0]!), culpritRef(crimeCats[1]!))];
 
   const pool = buildPool(d, truth, r);
   const yesCount = (cs: Clue[]) => cs.filter((c) => clueKind(c) === 'yes').length;
@@ -178,7 +219,7 @@ function tryBuild(seed: number, variant: string, last: boolean): { puzzle: Alibi
   const sub = (c: Clue): number => (c.t === 'gap' ? 0.55 : 1);
   let done = false;
   for (let iter = 0; iter < 90 && !done; iter++) {
-    const res = solve(d, chosen, 1, truth.val);
+    const res = solve(d, [...given, ...chosen], 1, truth.val);
     if (!res.complete) return null;
     if (res.count === 0) {
       done = true;
@@ -206,13 +247,10 @@ function tryBuild(seed: number, variant: string, last: boolean): { puzzle: Alibi
   }
   if (!done) return null;
 
-  // --- 2. minimise: dull clues are tried for removal first ---
-  const order = r.shuffle(chosen);
-  const dull = (c: Clue) => (clueKind(c) === 'no' || clueKind(c) === 'linkedNo' ? 0 : 1);
-  order.sort((x, y) => dull(x) - dull(y));
-  for (const cl of order) {
+  // --- 2. minimise: every clue is tried for removal, in random order ---
+  for (const cl of r.shuffle(chosen)) {
     const rest = chosen.filter((c) => c !== cl);
-    const res = solve(d, rest, 1, truth.val);
+    const res = solve(d, [...given, ...rest], 1, truth.val);
     if (!res.complete) return null;
     if (res.count === 0) chosen = rest;
   }
@@ -223,7 +261,9 @@ function tryBuild(seed: number, variant: string, last: boolean): { puzzle: Alibi
     chosen.length >= cfg.minClues &&
     chosen.length <= cfg.maxClues &&
     direct <= Math.ceil(chosen.length * cfg.maxDirect) &&
-    yesCount(chosen) <= cfg.yesCap;
+    yesCount(chosen) <= cfg.yesCap &&
+    chosen.filter((c) => clueKind(c) === 'no' || clueKind(c) === 'linkedNo').length >= cfg.negMin &&
+    !namedTooSoon(d, given, chosen, culprit, cfg.nameSize);
   if (!ok && !last) return null;
   if (!ok) fallback = true;
 
@@ -232,7 +272,7 @@ function tryBuild(seed: number, variant: string, last: boolean): { puzzle: Alibi
   const tr = rng(hashSeed(`alibi-text:${seed}`));
   const clues = r.shuffle(chosen).map((cl) => ({ ...cl, text: clueText(tctx, cl, tr) }));
   const culpritVals = solution.map((row) => row[culprit]!);
-  const crime = crimeLine(tctx, setting, culpritVals, tr);
+  const crime = crimeLine(tctx, setting, culpritVals, crimeCats, tr);
   const epi = epilogue(tctx, setting, culprit, culpritVals, tr);
   const puzzle: AlibiPuzzle = {
     seed: 0,
@@ -243,6 +283,8 @@ function tryBuild(seed: number, variant: string, last: boolean): { puzzle: Alibi
     emoji: setting.emoji,
     scene: setting.scene,
     crime,
+    crimeCats,
+    given,
     suspects,
     cats,
     timeCat,

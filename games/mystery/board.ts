@@ -79,20 +79,45 @@ export function undo(st: AlibiState): AlibiState {
   return { ...st, marks, undo: st.undo.slice(0, -1) };
 }
 
-/** The first true cell (block, suspect order) the player has not ticked, or null when all are ticked. */
-export function nextHintCell(p: AlibiPuzzle, st: AlibiState): { b: number; s: number; v: number } | null {
-  for (let b = 0; b < blockCount(p); b++) {
+/**
+ * Has the board already settled this true cell: every other square in its row, or in its column, shows a cross?
+ * A hint there would only confirm what the player has worked out. A true square that is itself crossed is a
+ * mistake, never settled.
+ */
+function settled(p: AlibiPuzzle, st: AlibiState, b: number, s: number, v: number): boolean {
+  if (shown(p, st, b, s, v) === 1) return false;
+  let row = true;
+  let col = true;
+  for (let x = 0; x < p.n; x++) {
+    if (x !== v && shown(p, st, b, s, x) !== 1) row = false;
+    if (x !== s && shown(p, st, b, x, v) !== 1) col = false;
+  }
+  return row || col;
+}
+
+/**
+ * The true cell to reveal: one the player has not ticked and has not already worked out, starting in block
+ * `prefBlock` (the one they are working in) and wrapping round; if everything left is already worked out, the
+ * first of those. Null when every true cell is ticked.
+ */
+export function nextHintCell(p: AlibiPuzzle, st: AlibiState, prefBlock = 0): { b: number; s: number; v: number } | null {
+  const nb = blockCount(p);
+  let fallback: { b: number; s: number; v: number } | null = null;
+  for (let k = 0; k < nb; k++) {
+    const b = (((prefBlock % nb) + nb) % nb + k) % nb;
     for (let s = 0; s < p.n; s++) {
       const v = p.solution[b]![s]!;
-      if (raw(st, cellIndex(p, b, s, v)) !== 2) return { b, s, v };
+      if (raw(st, cellIndex(p, b, s, v)) === 2) continue;
+      if (!settled(p, st, b, s, v)) return { b, s, v };
+      fallback ??= { b, s, v };
     }
   }
-  return null;
+  return fallback;
 }
 
 /** Reveal one true tick. A wrong tick sharing its row or column is turned into a cross. Counted in hints. */
-export function useHint(p: AlibiPuzzle, st: AlibiState): { state: AlibiState; cell: { b: number; s: number; v: number } } | null {
-  const cell = nextHintCell(p, st);
+export function useHint(p: AlibiPuzzle, st: AlibiState, prefBlock = 0): { state: AlibiState; cell: { b: number; s: number; v: number } } | null {
+  const cell = nextHintCell(p, st, prefBlock);
   if (!cell) return null;
   let marks = st.marks;
   const entry: number[] = [];

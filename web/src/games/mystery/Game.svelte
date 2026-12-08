@@ -10,13 +10,18 @@
 
   const KIND_ICON = { room: '📍', item: '🎒', time: '🕒' } as const;
 
-  let cluesOpen = $state(true);
+  /** 'list': every clue in a short scroll area; 'one': a single clue with arrows (for short screens). */
+  let cluesMode = $state<'list' | 'one'>(typeof innerHeight === 'number' && innerHeight < 700 ? 'one' : 'list');
+  /** In 'one' mode: 0 is the crime line, i is clue i - 1. */
+  let cur = $state(0);
+  let stickyH = $state(0);
   let sel = $state<{ b: number; s: number; v: number } | null>(null);
   let flash = $state<string | null>(null);
   let accuseOpen = $state(false);
   let pick = $state(-1);
   let scroller = $state<HTMLDivElement>();
 
+  const listMode = $derived(cluesMode === 'list');
   const over = $derived(gs.solved || closedUnsolved(gs));
   const locked = $derived(ctx.done || over);
   const left = $derived(strikesLeft(gs));
@@ -25,8 +30,15 @@
   const cellKey = (b: number, s: number, v: number) => `${b}-${s}-${v}`;
 
   $effect(() => {
-    if (over) scroller?.scrollTo({ top: 0, behavior: 'smooth' });
+    if (over) {
+      scroller?.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   });
+
+  function step(d: number) {
+    cur = Math.min(puzzle.clues.length, Math.max(0, cur + d));
+    ctx.haptic('tap');
+  }
 
   function cellLabel(b: number, s: number, v: number): string {
     const sh = shown(puzzle, gs, b, s, v);
@@ -51,7 +63,7 @@
 
   async function doHint() {
     if (locked) return;
-    const r = useHint(puzzle, gs);
+    const r = useHint(puzzle, gs, sel?.b ?? 0);
     if (!r) {
       toast('Every true square is already ticked');
       return;
@@ -119,62 +131,84 @@
 <svelte:window onkeydown={windowKey} />
 
 <div class="alibi" data-testid="alibi" data-over={over}>
-  <div class="scroll" bind:this={scroller} data-testid="alibi-scroll">
-    <section class="case" aria-label="The case">
-      <div class="case-head">
-        <span class="seal" aria-hidden="true">{puzzle.emoji}</span>
-        <div class="case-title">
-          <h2>{puzzle.title}</h2>
-          <p class="scene">{puzzle.scene}</p>
-        </div>
-        {#key gs.wrong.length}
-          <div class="strikes" class:hit={gs.wrong.length > 0} role="img" aria-label={`${gs.wrong.length} of ${MAX_WRONG} wrong accusations`} data-testid="strikes" title="Wrong accusations">
-            {#each Array.from({ length: MAX_WRONG }) as _, i (i)}<span class="pip" class:on={i < gs.wrong.length}></span>{/each}
+  <div class="scroll" bind:this={scroller} data-testid="alibi-scroll" style:scroll-padding-top={`${stickyH + 8}px`}>
+    <div class="left">
+      <section class="case" aria-label="The case">
+        <div class="case-head">
+          <span class="seal" aria-hidden="true">{puzzle.emoji}</span>
+          <div class="case-title">
+            <h2>{puzzle.title}</h2>
+            <p class="scene">{puzzle.scene}</p>
           </div>
-        {/key}
-      </div>
-      <p class="crime" data-testid="crime">{puzzle.crime}</p>
-      <ul class="suspects" aria-label="Suspects">
-        {#each puzzle.suspects as s, i (i)}
-          <li class:cleared={gs.wrong.includes(i)} class:guilty={over && i === puzzle.culprit}>
-            <span aria-hidden="true">{s.emoji}</span> <b>{s.name}</b> <i>{s.trait}</i>
-          </li>
-        {/each}
-      </ul>
-    </section>
-
-    {#if over}
-      <section class="verdict" class:solved={gs.solved} data-testid="epilogue">
-        <h3>{gs.solved ? '🎉 Case solved' : '🔒 Case closed, unsolved'}</h3>
-        <p class="who">{culprit.emoji} <b>{culprit.name}</b> did it.</p>
-        <p>{puzzle.epilogue}</p>
-      </section>
-    {/if}
-
-    <section class="clues" aria-label="Clues">
-      <button type="button" class="clues-head" aria-expanded={cluesOpen} onclick={() => (cluesOpen = !cluesOpen)} data-testid="clues-toggle">
-        <span>🔎 Clues</span>
-        <span class="count">{usedCount}/{puzzle.clues.length} used</span>
-        <span class="chev" class:open={cluesOpen} aria-hidden="true">▾</span>
-      </button>
-      {#if cluesOpen}
-        <ol class="clue-list">
-          {#each puzzle.clues as c, i (i)}
-            {@const used = gs.used.includes(i)}
-            <li>
-              <button type="button" class="clue" class:used aria-pressed={used} onclick={() => useClue(i)} data-testid={`clue-${i}`}>
-                <span class="num">{i + 1}</span>
-                <span class="txt">{c.text}</span>
-              </button>
+          {#key gs.wrong.length}
+            <div class="strikes" class:hit={gs.wrong.length > 0} role="img" aria-label={`${gs.wrong.length} of ${MAX_WRONG} wrong accusations`} data-testid="strikes" title="Wrong accusations">
+              {#each Array.from({ length: MAX_WRONG }) as _, i (i)}<span class="pip" class:on={i < gs.wrong.length}></span>{/each}
+            </div>
+          {/key}
+        </div>
+        <p class="crime" data-testid="crime">{puzzle.crime}</p>
+        <ul class="suspects" aria-label="Suspects">
+          {#each puzzle.suspects as s, i (i)}
+            <li class:cleared={gs.wrong.includes(i)} class:guilty={over && i === puzzle.culprit}>
+              <span aria-hidden="true">{s.emoji}</span> <b>{s.name}</b> <i>{s.trait}</i>
             </li>
           {/each}
-        </ol>
-        <p class="tip">Tap a clue to strike it off once you have used it.</p>
+        </ul>
+      </section>
+
+      {#if over}
+        <section class="verdict" class:solved={gs.solved} data-testid="epilogue">
+          <h3>{gs.solved ? '🎉 Case solved' : '🔒 Case closed, unsolved'}</h3>
+          <p class="who">{culprit.emoji} <b>{culprit.name}</b> did it.</p>
+          <p>{puzzle.epilogue}</p>
+        </section>
       {/if}
-    </section>
+
+      <!-- On a phone this panel sticks to the top of the scroll area, so a clue stays in view while the board scrolls under it. -->
+      <div class="sticky" bind:clientHeight={stickyH} data-testid="clues-sticky">
+        <section class="clues" aria-label="Clues">
+          <div class="clues-head">
+            <span class="ttl">🔎 Clues</span>
+            <span class="count">{usedCount}/{puzzle.clues.length} used</span>
+            <button type="button" class="mode" aria-pressed={!listMode} onclick={() => (cluesMode = listMode ? 'one' : 'list')} data-testid="clues-toggle">
+              {listMode ? 'One at a time' : 'Show all'}
+            </button>
+          </div>
+          {#if listMode}
+            <ol class="clue-list" data-testid="clues-list">
+              <li class="given-row"><span class="num" aria-hidden="true">📌</span><span class="txt">{puzzle.crime}</span></li>
+              {#each puzzle.clues as c, i (i)}
+                {@const used = gs.used.includes(i)}
+                <li>
+                  <button type="button" class="clue" class:used aria-pressed={used} onclick={() => useClue(i)} data-testid={`clue-${i}`}>
+                    <span class="num">{i + 1}</span>
+                    <span class="txt">{c.text}</span>
+                  </button>
+                </li>
+              {/each}
+            </ol>
+          {:else}
+            <div class="one-row">
+              <button type="button" class="nav" aria-label="Previous clue" disabled={cur === 0} onclick={() => step(-1)} data-testid="clues-prev">‹</button>
+              {#if cur === 0}
+                <p class="clue given-row one" data-testid="one-given"><span class="num" aria-hidden="true">📌</span><span class="txt">{puzzle.crime}</span></p>
+              {:else}
+                {@const i = cur - 1}
+                {@const used = gs.used.includes(i)}
+                <button type="button" class="clue one" class:used aria-pressed={used} onclick={() => useClue(i)} data-testid={`clue-${i}`}>
+                  <span class="num">{cur}</span>
+                  <span class="txt">{puzzle.clues[i]!.text}</span>
+                </button>
+              {/if}
+              <button type="button" class="nav" aria-label="Next clue" disabled={cur === puzzle.clues.length} onclick={() => step(1)} data-testid="clues-next">›</button>
+            </div>
+          {/if}
+        </section>
+      </div>
+    </div>
 
     <section class="boards" aria-label="Deduction board">
-      <p class="tip top">Tap a square: ✕ rules it out, ✓ confirms it. A ✓ crosses out the rest of its row and column.</p>
+      <p class="tip top">Tap a square: ✕ rules it out, ✓ confirms it. A ✓ crosses out the rest of its row and column. Tap a clue to strike it off once used.</p>
       {#each puzzle.cats as cat, b (b)}
         <div class="bblock" data-testid={`block-${b}`}>
           <h3><span aria-hidden="true">{KIND_ICON[cat.kind]}</span> {cat.label}</h3>
@@ -412,23 +446,31 @@
   }
 
   /* ---- clues ---- */
+  .left {
+    display: contents;
+  }
+  .sticky {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    margin: 0 -8px;
+    padding: 4px 8px 8px;
+    background: var(--bg);
+  }
   .clues {
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     overflow: hidden;
+    box-shadow: 0 6px 10px -8px rgb(0 0 0 / 0.35);
   }
   .clues-head {
-    width: 100%;
     min-height: var(--tap);
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 0 12px;
-    background: transparent;
-    border: 0;
+    padding: 0 6px 0 12px;
     font-weight: 700;
-    text-align: left;
   }
   .clues-head .count {
     flex: 1;
@@ -436,19 +478,27 @@
     font-weight: 500;
     font-size: 0.85rem;
   }
-  .chev {
-    transition: transform 0.2s;
-    transform: rotate(-90deg);
-  }
-  .chev.open {
-    transform: none;
+  .mode {
+    min-height: var(--tap);
+    padding: 0 10px;
+    background: transparent;
+    border: 0;
+    color: var(--accent);
+    font-weight: 600;
+    font-size: 0.85rem;
   }
   .clue-list {
     list-style: none;
     margin: 0;
     padding: 0 6px 4px;
+    max-height: 30dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    border-top: 1px solid var(--border);
   }
-  .clue {
+  .clue,
+  .given-row {
     width: 100%;
     min-height: var(--tap);
     display: flex;
@@ -463,8 +513,14 @@
     font-size: 0.95rem;
     border-radius: 0;
   }
-  li:first-child > .clue {
+  li:first-child > .clue,
+  li.given-row:first-child {
     border-top: 0;
+  }
+  li.given-row {
+    font-weight: 600;
+    background: var(--surface-2);
+    border-radius: var(--radius-sm);
   }
   .num {
     flex: none;
@@ -478,6 +534,10 @@
     background: var(--surface-2);
     color: var(--muted);
   }
+  .given-row .num {
+    background: transparent;
+    font-size: 0.95rem;
+  }
   .clue.used .txt {
     text-decoration: line-through;
     text-decoration-thickness: 2px;
@@ -487,18 +547,39 @@
   .clue.used .num {
     background: var(--ok);
     color: var(--ok-ink);
-  }
-  .clue.used .num::after {
-    content: '✓';
-  }
-  .clue.used .num {
     font-size: 0;
   }
   .clue.used .num::after {
+    content: '✓';
     font-size: 0.8rem;
   }
   .clue:active {
     background: var(--surface-2);
+  }
+  .one-row {
+    display: flex;
+    align-items: stretch;
+    border-top: 1px solid var(--border);
+  }
+  .one-row .clue {
+    flex: 1;
+    min-width: 0;
+    border-top: 0;
+    min-height: 56px;
+  }
+  .nav {
+    flex: none;
+    width: 44px;
+    min-height: 56px;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    font-size: 1.6rem;
+    line-height: 1;
+    color: var(--accent);
+  }
+  .nav:disabled {
+    opacity: 0.3;
   }
   .tip {
     margin: 0;
@@ -564,8 +645,10 @@
     white-space: nowrap;
   }
   .colh.time .l {
-    font-size: 0.85rem;
+    font-size: clamp(0.68rem, 3.1vw, 0.85rem);
     font-weight: 700;
+    line-height: 1.3;
+    overflow: visible;
     color: var(--text);
   }
   .rowh {
@@ -777,7 +860,6 @@
     .cell.flash {
       animation: none;
     }
-    .chev,
     .cell {
       transition: none;
     }

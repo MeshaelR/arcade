@@ -129,6 +129,76 @@ test('phone layout: 44 px cells that fit at 360 px, vertical scrolling allowed, 
   }
 });
 
+/** A hard case whose time columns run to midnight (the longest header the board has to fit). */
+function midnightSeed(): number {
+  for (let sd = 55555; sd < 55555 + 400; sd++) {
+    const q = game.generate(sd, 'hard');
+    if (q.timeCat && q.cats[q.timeCat - 1]!.values.some((v) => v.name === 'midnight')) return sd;
+  }
+  throw new Error('no midnight case found');
+}
+
+async function inView(page: Page, id: string): Promise<{ top: number; bottom: number; left: number; right: number }> {
+  const box = (await page.getByTestId(id).boundingBox())!;
+  const vp = page.viewportSize()!;
+  expect(box.y, `${id} top`).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height, `${id} bottom`).toBeLessThanOrEqual(vp.height);
+  return { top: box.y, bottom: box.y + box.height, left: box.x, right: box.x + box.width };
+}
+
+test('a clue stays in view while the third block is on screen (390x844)', async ({ page }) => {
+  await createProfile(page, uniqueName('Stk'));
+  await page.goto(url);
+  await expect(page.getByTestId('alibi')).toBeVisible();
+  const last = puzzle.cats.length - 1;
+  await page.getByTestId(`cell-${last}-0-0`).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  const clue = await inView(page, 'clue-0');
+  const c = await inView(page, `cell-${last}-0-0`);
+  const sticky = (await page.getByTestId('clues-sticky').boundingBox())!;
+  expect(c.top, 'the square is not hidden behind the clue panel').toBeGreaterThanOrEqual(sticky.y + sticky.height - 1);
+  expect(clue.bottom).toBeLessThanOrEqual(sticky.y + sticky.height);
+  // the clue can still be struck off from down here, and a mark can still be made
+  await page.getByTestId('clue-0').click();
+  await expect(page.getByTestId('clue-0')).toHaveAttribute('aria-pressed', 'true');
+  await cell(page, last, 0, 0).click();
+  await expect(cell(page, last, 0, 0)).toHaveAttribute('data-mark', '1');
+  // the clue list is its own short scroll area, not a wall of text
+  const list = (await page.getByTestId('clues-list').boundingBox())!;
+  expect(list.height).toBeLessThanOrEqual(844 * 0.3 + 1);
+});
+
+test('short phone: one clue at a time with arrows, headers fit at 360 px', async ({ page }) => {
+  await createProfile(page, uniqueName('Sht'));
+  const seed = midnightSeed();
+  const hard = game.generate(seed, 'hard');
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto(`/play/mystery?seed=${seed}&v=hard`);
+  await expect(page.getByTestId('alibi')).toBeVisible();
+  // a 640 px screen starts in the compact view
+  await expect(page.getByTestId('one-given')).toBeVisible();
+  await page.getByTestId('clues-next').click();
+  await expect(page.getByTestId('clue-0')).toBeVisible();
+  await expect(page.getByTestId('clue-0')).toContainText(hard.clues[0]!.text);
+  await page.getByTestId('clues-next').click();
+  await expect(page.getByTestId('clue-1')).toContainText(hard.clues[1]!.text);
+  await page.getByTestId('clues-prev').click();
+  await expect(page.getByTestId('clue-0')).toBeVisible();
+  const last = hard.cats.length - 1;
+  await page.getByTestId(`cell-${last}-0-0`).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await inView(page, 'clue-0');
+  const c = await inView(page, `cell-${last}-0-0`);
+  const sticky = (await page.getByTestId('clues-sticky').boundingBox())!;
+  expect(c.top).toBeGreaterThanOrEqual(sticky.y + sticky.height - 1);
+  // every header label fits its column: no "midn…", nothing clipped
+  const clipped = await page.locator('.colh .l').evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent));
+  expect(clipped).toEqual([]);
+  await expect(page.locator('.colh.time .l', { hasText: '12 am' }).first()).toBeVisible();
+  // the full list is one tap away
+  await page.getByTestId('clues-toggle').click();
+  await expect(page.getByTestId('clues-list')).toBeVisible();
+  expect(await page.locator('[data-testid^="clue-"]').filter({ hasText: /./ }).count()).toBeGreaterThanOrEqual(hard.clues.length);
+});
+
 test('desktop: mouse and keyboard', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await ctx.newPage();
@@ -136,6 +206,11 @@ test('desktop: mouse and keyboard', async ({ browser }) => {
   page.on('pageerror', (e) => problems.push(e.message));
   await createProfile(page, uniqueName('Dsk'));
   await page.goto(url);
+  // the shell keeps one column, so on a desktop the clue panel sticks above the board as on a phone
+  await cell(page, puzzle.cats.length - 1, 0, 0).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await inView(page, 'clue-0');
+  await inView(page, `cell-${puzzle.cats.length - 1}-0-0`);
+  await page.getByTestId('block-0').evaluate((e) => e.scrollIntoView({ block: 'center' }));
   const sol = puzzle.solution[0]!;
   // mouse: click twice -> tick
   await cell(page, 0, 0, sol[0]!).click();

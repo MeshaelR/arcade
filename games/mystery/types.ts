@@ -42,6 +42,8 @@ export interface CatValue {
   /** Short column label for the board header (about 9 characters). */
   short: string;
   emoji: string;
+  /** Preposition for room values: "in" or "on". Absent for items and times. */
+  prep?: 'in' | 'on';
 }
 
 export interface Category {
@@ -59,8 +61,15 @@ export interface AlibiPuzzle {
   title: string;
   emoji: string;
   scene: string;
-  /** The crime line the culprit is identified by. */
+  /** The crime line the culprit is identified by. It states the culprit's value in each of `crimeCats`. */
   crime: string;
+  /** 1-based categories whose culprit values the crime line states. */
+  crimeCats: number[];
+  /**
+   * Facts the crime line gives for free: the stated values belong to one person. The solver treats them as
+   * fixed constraints, so no clue repeats them. Never shown as clues.
+   */
+  given: Clue[];
   suspects: Suspect[];
   /** One entry per clue category (index c - 1). */
   cats: Category[];

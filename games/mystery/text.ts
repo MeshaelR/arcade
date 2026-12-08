@@ -18,7 +18,16 @@ export function hourLabel(h: number): string {
   return x < 12 ? `${x} am` : `${x - 12} pm`;
 }
 
+/** Board header label: always "N am" / "N pm", so a column never needs more than five characters. */
+export function hourShort(h: number): string {
+  const x = ((h % 24) + 24) % 24;
+  const h12 = x % 12 === 0 ? 12 : x % 12;
+  return `${h12} ${x < 12 ? 'am' : 'pm'}`;
+}
+
 const valueName = (t: TextCtx, r: Ref): string => t.cats[(r >> 3) - 1]!.values[r & 7]!.name;
+/** "in" or "on" for a room value. */
+const prepOf = (t: TextCtx, r: Ref): string => t.cats[(r >> 3) - 1]!.values[r & 7]!.prep ?? 'in';
 
 /** "whoever carried the lantern" (subject position, may be capitalised) or "the person with the lantern". */
 function who(t: TextCtx, r: Ref, rng: Rng, allowWhoever: boolean): string {
@@ -29,7 +38,10 @@ function who(t: TextCtx, r: Ref, rng: Rng, allowWhoever: boolean): string {
   const w = allowWhoever;
   switch (cat.kind) {
     case 'room':
-      return w ? rng.pick([`whoever was in the ${name}`, `the person in the ${name}`]) : `the person in the ${name}`;
+    {
+      const pr = prepOf(t, r);
+      return w ? rng.pick([`whoever was ${pr} the ${name}`, `the person ${pr} the ${name}`]) : `the person ${pr} the ${name}`;
+    }
     case 'item': {
       const i = name.toLowerCase();
       return w ? rng.pick([`whoever carried the ${i}`, `the person with the ${i}`, `whoever had the ${i}`]) : rng.pick([`the person with the ${i}`, `the person carrying the ${i}`]);
@@ -43,8 +55,10 @@ function who(t: TextCtx, r: Ref, rng: Rng, allowWhoever: boolean): string {
 function does(t: TextCtx, r: Ref, rng: Rng): string {
   const name = valueName(t, r);
   switch (t.cats[(r >> 3) - 1]!.kind) {
-    case 'room':
-      return rng.pick([`was in the ${name}`, `was seen in the ${name}`, `was found in the ${name}`]);
+    case 'room': {
+      const pr = prepOf(t, r);
+      return rng.pick([`was ${pr} the ${name}`, `was seen ${pr} the ${name}`, `was found ${pr} the ${name}`]);
+    }
     case 'item':
       return rng.pick([`carried the ${name.toLowerCase()}`, `had the ${name.toLowerCase()}`, `was holding the ${name.toLowerCase()}`]);
     case 'time':
@@ -55,8 +69,10 @@ function does(t: TextCtx, r: Ref, rng: Rng): string {
 function doesNot(t: TextCtx, r: Ref, rng: Rng): string {
   const name = valueName(t, r);
   switch (t.cats[(r >> 3) - 1]!.kind) {
-    case 'room':
-      return rng.pick([`was not in the ${name}`, `wasn't in the ${name}`, `was not found in the ${name}`]);
+    case 'room': {
+      const pr = prepOf(t, r);
+      return rng.pick([`was not ${pr} the ${name}`, `wasn't ${pr} the ${name}`, `was not found ${pr} the ${name}`]);
+    }
     case 'item':
       return rng.pick([`did not carry the ${name.toLowerCase()}`, `was not holding the ${name.toLowerCase()}`, `didn't have the ${name.toLowerCase()}`]);
     case 'time':
@@ -136,12 +152,16 @@ export function clueText(t: TextCtx, cl: Clue, rng: Rng): string {
   }
 }
 
-/** The crime line. `culprit[c - 1]` is the culprit's value in each clue category. */
-export function crimeLine(t: TextCtx, setting: SettingDef, culprit: number[], rng: Rng): string {
+/**
+ * The crime line. `culprit[c - 1]` is the culprit's value in each clue category; only the categories listed in
+ * `stated` (1-based) are mentioned, the rest is for the player to work out.
+ */
+export function crimeLine(t: TextCtx, setting: SettingDef, culprit: number[], stated: number[], rng: Rng): string {
   let room = '';
   let time = '';
   let item = '';
   t.cats.forEach((cat, i) => {
+    if (!stated.includes(i + 1)) return;
     const name = cat.values[culprit[i]!]!.name;
     if (cat.kind === 'room') room = name;
     else if (cat.kind === 'time') time = name;
@@ -150,8 +170,9 @@ export function crimeLine(t: TextCtx, setting: SettingDef, culprit: number[], rn
   const loot = cap(setting.loot);
   const where = room ? ` from the ${room}` : '';
   const when = time ? ` at ${time}` : '';
-  const verb = room ? rng.pick(['was stolen', 'was taken', 'vanished']) : rng.pick(['was stolen', 'was taken']);
-  let line = `${loot} ${verb}${where}${when}.`;
+  const verb = rng.pick(room ? ['stolen', 'taken', 'vanished'] : ['stolen', 'taken']);
+  const be = setting.plural ? 'were' : 'was';
+  let line = verb === 'vanished' ? `${loot} vanished${where}${when}.` : `${loot} ${be} ${verb}${where}${when}.`;
   if (item) line += ' ' + rng.pick([`The thief was seen with the ${item}.`, `Whoever did it was carrying the ${item}.`, `A witness saw the ${item} in the thief's hands.`]);
   return line;
 }
@@ -171,7 +192,7 @@ export function epilogue(t: TextCtx, setting: SettingDef, culpritSuspect: number
   const first = rng.pick([
     `${s.name}, ever so ${s.trait}, finally confessed to taking ${setting.loot}${tail}.`,
     `It was ${s.name} all along: the ${s.trait} one had slipped ${setting.loot} away${tail}.`,
-    `Nobody had suspected ${s.name}, so ${s.trait} all evening, yet ${s.name} had taken ${setting.loot}${tail}.`,
+    `Nobody had suspected ${s.name}, always so ${s.trait}, yet ${s.name} had taken ${setting.loot}${tail}.`,
   ]);
   return `${first} ${setting.coda}`;
 }
