@@ -117,10 +117,14 @@ test('a lost game shows the answer and counts as not solved; a random puzzle is 
   await typeWord(page, words[5]!);
   await enter(page);
   await expect(page.getByTestId('done-sheet')).toBeVisible();
+  // the answer is readable above the sheet, without closing it
+  await expect(page.getByTestId('answer')).toBeInViewport();
+  await expect(page.getByTestId('answer')).toContainText(answer.toUpperCase());
   await expect(page.getByRole('heading', { name: 'Finished' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('result-bar')).not.toContainText('Solved');
   await expect(page.getByTestId('note')).toHaveText(`The word was ${answer.toUpperCase()}`);
+  await expect(page.getByTestId('answer')).toContainText(answer.toUpperCase());
   await expect(page.getByTestId('guess-count')).toHaveText('X / 6');
   // a seventh guess is impossible
   await page.keyboard.press('a');
@@ -184,6 +188,9 @@ test('a physical keyboard works on desktop and the finished share text is the em
   const answer = answerFor(seed);
   await page.goto(`/play/guess?seed=${seed}&v=normal`);
   await expect(page.getByTestId('tile-0-0')).toBeVisible();
+  // a mouse click on the Hard mode switch must not steal the next physical Enter
+  await page.getByTestId('hard-toggle').click();
+  await expect(page.getByTestId('hard-toggle')).toHaveAttribute('aria-checked', 'true');
   const first = wrongWords(answer, 1)[0]!;
   await page.keyboard.type(first.toUpperCase()); // capitals work too
   await page.keyboard.press('Backspace');
@@ -191,6 +198,8 @@ test('a physical keyboard works on desktop and the finished share text is the em
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('board')).toHaveAttribute('data-busy', 'false');
   expect(await rowText(page, 0)).toBe(first);
+  await expect(page.getByTestId('guess-count')).toHaveText('Guess 2 of 6');
+  await expect(page.getByTestId('hard-toggle')).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.type(answer);
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('done-sheet')).toBeVisible();
@@ -204,7 +213,7 @@ test('a physical keyboard works on desktop and the finished share text is the em
   const text = raw.split(String.fromCharCode(13)).join(''); // Windows adds CRLF
   if (text) {
     const rows = feedback(first, answer).map((m) => ['⬛', '🟨', '🟩'][m]).join('');
-    expect(text.split('\n')[0]).toBe(`Five #${seed} 2/6`);
+    expect(text.split('\n')[0]).toBe(`Five #${seed} 2/6*`);
     expect(text).toContain(rows);
     expect(text).toContain('🟩🟩🟩🟩🟩');
     expect(text).toContain(`/play/guess?seed=${seed}`);
@@ -229,4 +238,52 @@ test('tiles and keys follow the colourblind palette tokens (blue and orange, nev
   expect(await bg(tile('near'))).toBe('rgb(232, 128, 26)');
   const keyOk = page.locator(`[data-key="${w[m.indexOf(2)]}"]`);
   expect(await keyOk.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(42, 115, 214)');
+});
+
+test('the final guess is saved at once: a reload while its tiles are still turning keeps it', async ({ page }) => {
+  await createProfile(page, uniqueName('Rel'));
+  const seed = 22222;
+  const answer = answerFor(seed);
+  await page.goto(`/play/guess?seed=${seed}&v=normal`);
+  const words = wrongWords(answer, 6);
+  for (const w of words.slice(0, 5)) await guess(page, w);
+  await typeWord(page, words[5]!);
+  await enter(page);
+  await page.waitForTimeout(1250); // every tile has turned; the old build still held this guess unsaved
+  await page.reload();
+  await expect(page.getByTestId('guess-count')).toHaveText('X / 6');
+  expect(await rowText(page, 5)).toBe(words[5]);
+  await expect(page.getByTestId('note')).toHaveText(`The word was ${answer.toUpperCase()}`);
+  await expect(page.locator('[data-key="a"]')).toBeDisabled();
+});
+
+test('a winning guess survives an immediate reload', async ({ page }) => {
+  await createProfile(page, uniqueName('Rew'));
+  const seed = 11111;
+  const answer = answerFor(seed);
+  await page.goto(`/play/guess?seed=${seed}&v=normal`);
+  await typeWord(page, answer);
+  await enter(page);
+  await page.waitForTimeout(300);
+  await page.reload();
+  await expect(page.getByTestId('guess-count')).toHaveText('1 / 6');
+  expect(await rowStates(page, 0)).toEqual(['ok', 'ok', 'ok', 'ok', 'ok']);
+});
+
+test('an Enter pressed while the previous row is turning is queued, not dropped', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  await createProfile(page, uniqueName('Que'));
+  const seed = 13579;
+  const answer = answerFor(seed);
+  await page.goto(`/play/guess?seed=${seed}&v=normal`);
+  await expect(page.getByTestId('tile-0-0')).toBeVisible();
+  const [a, b] = wrongWords(answer, 2) as [string, string];
+  await page.keyboard.type(a);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(b); // straight away, while row 1 still turns
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('guess-count')).toHaveText('Guess 3 of 6');
+  expect(await rowText(page, 1)).toBe(b);
+  await ctx.close();
 });

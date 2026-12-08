@@ -1,15 +1,15 @@
-import { rng } from '../core/prng';
 import type { GameLogic } from '../core/types';
+import { answerForSeed } from './daily';
 import { meta } from './meta';
-import { MAX_GUESSES, answerList, emojiRow, feedback, isOver, isSolved } from './rules';
+import { MAX_GUESSES, emojiRow, feedback, isOver, isSolved } from './rules';
 import type { GuessPuzzle, GuessState } from './rules';
 
 export type { GuessPuzzle, GuessState } from './rules';
 
 const game: GameLogic<GuessPuzzle, GuessState> = {
   ...meta,
-  genVersion: 1,
-  generate: (seed) => ({ answer: rng(seed).pick(answerList()) }),
+  genVersion: 2,
+  generate: (seed) => ({ answer: answerForSeed(seed) }),
   initialState: () => ({ guesses: [], hard: false }),
   validate(puzzle, state): state is GuessState {
     if (typeof state !== 'object' || state === null) return false;

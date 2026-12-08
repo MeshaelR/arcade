@@ -25,7 +25,7 @@ const split = (s: string): string[] => {
 
 let answers: string[] | undefined;
 let valid: Set<string> | undefined;
-/** The answer list: ~1,800 common words, sorted A-Z. The daily word is a pure function of the seed over this list. */
+/** The answer list: ~1,800 common words (a fixed shuffle of it is the daily calendar, daily.ts), sorted A-Z. The daily word is a pure function of the seed over this list. */
 export const answerList = (): string[] => (answers ??= split(ANSWERS));
 /** Every word accepted as a guess (all five-letter ENABLE words, answers included). */
 export const isWord = (w: string): boolean => (valid ??= new Set(split(GUESSES))).has(w);

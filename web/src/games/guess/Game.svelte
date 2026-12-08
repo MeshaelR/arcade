@@ -15,9 +15,6 @@
 
   /** Letters typed into the current row. Not saved: only submitted guesses are part of the game state. */
   let cur = $state('');
-  /** A guess that ends the game is shown first and handed to the shell once its tiles have turned over. */
-  let pending = $state<string | null>(null);
-  let pendingNext = $state.raw<GuessState | null>(null);
   /** Row whose tiles are turning over right now. */
   let revealRow = $state<number | null>(null);
   let busy = $state(false);
@@ -26,12 +23,11 @@
   let seenLen = untrack(() => st.guesses.length);
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
   let revealTimer: ReturnType<typeof setTimeout> | undefined;
-  let finishTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Enter pressed while the previous row was still turning over: submitted as soon as the row is done. */
+  let queuedEnter = false;
 
-  const guesses = $derived(pending === null ? st.guesses : [...st.guesses, pending]);
+  const guesses = $derived(st.guesses);
   const solved = $derived(isSolved(puzzle, st));
-  /** True while a winning guess is turning over, before the shell has been told. */
-  const winning = $derived(pendingNext !== null && isSolved(puzzle, pendingNext));
   const over = $derived(ctx.done || isOver(puzzle, st));
   const marks = $derived(guesses.map((g) => feedback(g, puzzle.answer)));
   /** The keyboard learns a guess only after its tiles have turned over. */
@@ -47,7 +43,9 @@
   const spoken = ['absent', 'in the word, wrong place', 'correct'];
   const headline = $derived(
     over
-      ? solved
+      ? revealRow !== null
+        ? ''
+        : solved
         ? (PRAISE[st.guesses.length - 1] ?? 'Solved!')
         : `The word was ${puzzle.answer.toUpperCase()}`
       : note,
@@ -64,23 +62,13 @@
     ctx.haptic('err');
   }
 
-  function flush() {
-    clearTimeout(finishTimer);
-    if (pendingNext) {
-      const next = pendingNext;
-      pendingNext = null;
-      pending = null;
-      update(next);
-    }
-  }
-
   function submit() {
+    queuedEnter = false;
     if (cur.length < WORD_LEN) return reject('Not enough letters');
     const res = submitGuess(puzzle, st, cur);
     if (!res.ok) return reject(res.reason);
     const next = res.state;
-    const row = next.guesses.length - 1;
-    revealRow = row;
+    revealRow = next.guesses.length - 1;
     busy = true;
     note = '';
     seenLen = next.guesses.length;
@@ -90,29 +78,28 @@
       busy = false;
       revealRow = null;
       if (!isOver(puzzle, next)) ctx.haptic('ok');
+      if (queuedEnter && !isOver(puzzle, next)) submit();
     }, REVEAL + (isSolved(puzzle, next) ? 1000 : 80));
-    if (isOver(puzzle, next)) {
-      // let the last row finish turning (and bounce, on a win) before the shell's result sheet covers it
-      pending = next.guesses[row] as string;
-      pendingNext = next;
-      finishTimer = setTimeout(flush, REVEAL + (isSolved(puzzle, next) ? 800 : 350));
-    } else {
-      update(next);
-    }
+    // Saved at once, so a reload or a closed tab at any moment keeps the guess; only the animation is local.
+    update(next);
   }
 
   function onkey(k: string) {
-    if (over || pending !== null) return;
+    if (over) return;
     if (k === 'Enter') {
-      if (!busy) submit();
+      if (busy) queuedEnter = true;
+      else submit();
     } else if (k === 'Backspace') {
+      queuedEnter = false;
       cur = cur.slice(0, -1);
     } else if (cur.length < WORD_LEN) {
       cur += k;
     }
   }
 
-  function toggleHard() {
+  function toggleHard(e: MouseEvent & { currentTarget: HTMLButtonElement }) {
+    // a pointer click leaves focus on the switch, where a physical Enter would flip it again instead of submitting
+    if (e.detail > 0) e.currentTarget.blur();
     if (over || st.guesses.length > 0) return;
     const next = setHard(st, !st.hard);
     ctx.haptic('tap');
@@ -129,23 +116,14 @@
         cur = '';
         revealRow = null;
         busy = false;
+        queuedEnter = false;
       }
     });
   });
 
-  onMount(() => {
-    const hide = () => {
-      if (document.hidden) flush();
-    };
-    document.addEventListener('visibilitychange', hide);
-    window.addEventListener('pagehide', flush);
-    return () => {
-      document.removeEventListener('visibilitychange', hide);
-      window.removeEventListener('pagehide', flush);
-      clearTimeout(noteTimer);
-      clearTimeout(revealTimer);
-      flush();
-    };
+  onMount(() => () => {
+    clearTimeout(noteTimer);
+    clearTimeout(revealTimer);
   });
 </script>
 
@@ -153,6 +131,10 @@
   <div class="top" class:over>
     {#if over}
       <span class="badge" data-testid="mode-badge">{st.hard ? 'Hard mode' : 'Standard'}</span>
+      {#if !solved && revealRow === null}
+        <!-- the shell's result sheet covers the board and the note on a phone, so the answer also sits up here -->
+        <span class="answer" data-testid="answer">The word was <b>{puzzle.answer.toUpperCase()}</b></span>
+      {/if}
     {:else}
       <button
         type="button"
@@ -191,7 +173,7 @@
               class="cell {m === null ? '' : status[m]}"
               class:filled={ch !== ''}
               class:flip={revealRow === r && m !== null}
-              class:bounce={(solved || winning) && revealRow === r && m !== null}
+              class:bounce={solved && revealRow === r && m !== null}
               style="--d:{c * STAGGER}ms;--b:{reduced ? 0 : c * 70}ms"
               data-testid={`tile-${r}-${c}`}
               data-state={m === null ? 'empty' : status[m]}
@@ -232,6 +214,16 @@
     font-weight: 600;
     font-size: 0.9rem;
     color: var(--muted);
+  }
+  .answer {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--text);
+    animation: fade 0.15s ease-out;
+  }
+  .answer b {
+    letter-spacing: 0.08em;
+    font-weight: 800;
   }
   .hard {
     display: inline-flex;

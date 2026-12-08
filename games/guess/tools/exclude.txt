@@ -21,3 +21,7 @@ hooch welch alamo lolly savoy gonzo moray cuddy kraft panty nance matey dinky ag
 aorta sahib seine cater quark swami jiffy caddy gloat
 # second pass over the finished list: clinical, crude, insulting, or British spellings of words already present
 bowel tumor fetus fetal ulcer vixen louse leper nymph cocky cumin dweeb klutz metre mould colon femur
+# review findings: crude, upsetting or proper-noun-flavoured as a daily answer
+noose bigot spook pansy harpy cupid trump homer titan
+# US-only spellings (Toronto household; they stay valid guesses): the -or/-er forms Canadians write -our/-re
+color honor favor armor humor labor rigor rumor savor valor vapor vigor arbor fiber liter saber moldy

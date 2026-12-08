@@ -10,3 +10,9 @@ Attribution: "FrequencyWords by Hermit Dave, derived from OpenSubtitles", licens
 The answer list is NOT the New York Times list and was not built from it or from any list of it.
 Regenerate with `node games/guess/tools/build-words.mjs` (and `--candidates` to review). Any change to words.ts that alters the
 daily word for an existing seed must bump `genVersion` in games/guess/index.ts.
+
+The daily word is not an independent pick per day (that repeats words within weeks). games/guess/daily.ts hashes every day from
+2026-01-01 to 2040-12-31 with the shared dailySeed, and a seed that matches a day gets that day's slot in a fixed seeded shuffle of
+the answer list: no repeat for a full pass of the list (about 4.9 years), then the order starts again. Changing the answer list
+or the shuffle key changes every daily word, so bump `genVersion` then. Random puzzles (other seeds) still pick freely.
+Spelling: the answers leave out US-only forms (color, honor, fiber, liter...) for a Toronto household; they stay valid guesses.

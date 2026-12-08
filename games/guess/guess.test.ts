@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { dailySeed } from '../core/daily';
+import { CALENDAR_DAYS, calendarDay, calendarIndex } from './daily';
 import game from './index';
 import type { GuessPuzzle, GuessState } from './index';
 import { answerList, feedback, hardViolation, isWord, keyMarks, setHard, submitGuess } from './rules';
@@ -38,16 +39,36 @@ describe('determinism and validity', () => {
     }
     expect(seen.size).toBeGreaterThan(600); // seeds spread over the list
   });
-  it('is pinned to genVersion 1 (bump genVersion if this changes)', () => {
-    expect(game.genVersion).toBe(1);
-    expect([1, 48213, 99999].map((s) => game.generate(s, 'normal').answer)).toEqual(['press', 'focal', 'witty']);
+  it('is pinned to genVersion 2 (bump genVersion if this changes)', () => {
+    expect(game.genVersion).toBe(2);
+    expect([1, 48213, 99999].map((s) => game.generate(s, 'normal').answer)).toEqual(['press', 'flute', 'witty']);
   });
   it('the daily word is a pure function of the day, so two devices agree', () => {
     const word = (day: string) => game.generate(dailySeed('guess', day), 'normal').answer;
-    expect(word('2026-12-08')).toBe('gummy');
+    expect(word('2026-12-08')).toBe('think');
     expect(word('2026-12-08')).toBe(word('2026-12-08'));
-    const days = new Set(Array.from({ length: 60 }, (_, i) => word(`2027-01-${String((i % 28) + 1).padStart(2, '0')}`)));
-    expect(days.size).toBeGreaterThan(20);
+  });
+  it('the daily calendar never repeats a word within a full pass of the answer list', () => {
+    const n = answerList().length;
+    const words = Array.from({ length: n }, (_, i) => game.generate(dailySeed('guess', calendarDay(i)), 'normal').answer);
+    expect(new Set(words).size).toBe(n);
+  });
+  it('no repeat in the five years from the first day this shipped (or a full pass, if the list is shorter)', () => {
+    const start = calendarIndex('2026-12-08');
+    const span = Math.min(1825, answerList().length);
+    const words = Array.from({ length: span }, (_, i) => game.generate(dailySeed('guess', calendarDay(start + i)), 'normal').answer);
+    expect(new Set(words).size).toBe(span);
+  });
+  it('the calendar has no hash collisions in its whole range', () => {
+    const seen = new Set<number>();
+    for (let i = 0; i < CALENDAR_DAYS; i++) seen.add(dailySeed('guess', calendarDay(i)));
+    expect(seen.size).toBe(CALENDAR_DAYS);
+  });
+  it('calendar dates round-trip (leap years, month ends)', () => {
+    expect(calendarDay(0)).toBe('2026-01-01');
+    expect(calendarDay(calendarIndex('2028-02-29'))).toBe('2028-02-29');
+    expect(calendarDay(calendarIndex('2026-12-31') + 1)).toBe('2027-01-01');
+    expect(calendarDay(CALENDAR_DAYS - 1)).toBe('2040-12-31');
   });
 });
 
@@ -64,7 +85,7 @@ describe('word lists', () => {
     expect(isWord('abcde')).toBe(false);
     expect(isWord('house')).toBe(true);
   });
-  it('answers: about 1,800 distinct, sorted, five letters, all valid guesses', () => {
+  it('answers: about 1,800 distinct (>= 1,700), sorted, five letters, all valid guesses', () => {
     expect(answers.length).toBeGreaterThan(1700);
     expect(answers.length).toBeLessThan(2100);
     expect(new Set(answers).size).toBe(answers.length);
@@ -73,6 +94,11 @@ describe('word lists', () => {
       expect(w).toMatch(/^[a-z]{5}$/);
       expect(isWord(w)).toBe(true);
     }
+  });
+  it('answers leave out US-only spellings, crude words and proper-noun look-alikes the review removed', () => {
+    const out = 'color honor favor armor humor labor rigor rumor savor valor vapor vigor arbor fiber liter saber moldy grope obese noose bigot spook pansy harpy cupid trump homer titan'.split(' ');
+    for (const w of out) expect(answers, w).not.toContain(w);
+    for (const w of ['color', 'honor', 'fiber', 'liter', 'saber', 'grope', 'obese']) expect(isWord(w), w).toBe(true); // still valid guesses
   });
   it('answers hold no blocked words and no plain -s plurals or -ed past tenses', () => {
     const all = new Set(enable5.concat(words('enable1.txt').filter((w) => w.length === 4)));
