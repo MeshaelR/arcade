@@ -4,7 +4,7 @@ import { HintPlanner } from '../../../../games/klondike/hint';
 import { initialKState, play } from '../../../../games/klondike/rules';
 import { answer } from './solverCore';
 import { createSolver } from './solverClient';
-import { DOUBLE_TAP_MS, FRESH_FACE_MS, RECYCLE_GUARD_MS, doubleTapTail, flippedCards, preferHint, stockTapRefused, tooFresh } from './taps';
+import { DRAW_STEP_MS, FRESH_FACE_MS, RECYCLE_GUARD_MS, flippedCards, preferHint, stockTapRefused, tooFresh, wasteNextUnseen, wasteShown } from './taps';
 import { options } from '../../../../games/klondike/rules';
 import type { Option } from '../../../../games/klondike/rules';
 
@@ -119,12 +119,17 @@ describe('taps', () => {
     expect(stockTapRefused(0, 1000, 1001, true)).toBe(false);
   });
 
-  it('a second tap on the pile the last tap played from is the tail of a double tap', () => {
-    const taken = { pile: 't3', at: 1000 };
-    expect(doubleTapTail(null, 't3', 1001)).toBe(false);
-    expect(doubleTapTail(taken, 't3', 1000 + DOUBLE_TAP_MS - 1)).toBe(true);
-    expect(doubleTapTail(taken, 't3', 1000 + DOUBLE_TAP_MS)).toBe(false);
-    expect(doubleTapTail(taken, 't4', 1001)).toBe(false); // fast play on another pile still works
-    expect(doubleTapTail({ pile: 'waste', at: 1000 }, 'waste', 1100)).toBe(true);
+  it('the card under the top waste card was unseen only when the waste does not fan it out', () => {
+    expect(wasteNextUnseen(1, 5)).toBe(true); // Draw 1: a squared pile
+    expect(wasteNextUnseen(3, 1)).toBe(true); // a fan showing a single card
+    expect(wasteNextUnseen(3, 2)).toBe(false);
+    expect(wasteNextUnseen(3, 3)).toBe(false);
+    expect(wasteNextUnseen(3, 9)).toBe(false); // the fan shows the last three
+    expect(wasteShown(3, 9)).toBe(3);
+    expect(wasteShown(1, 9)).toBe(1);
+  });
+
+  it('a Draw 3 stagger flips the top waste card at most 60 ms after the draw', () => {
+    expect(2 * DRAW_STEP_MS).toBeLessThanOrEqual(60);
   });
 });

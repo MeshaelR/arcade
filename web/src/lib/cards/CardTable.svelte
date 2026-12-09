@@ -71,7 +71,8 @@
     grab?: (id: number) => number[] | null;
     drops?: (ids: number[]) => DropZone[];
     ondrop?: (ids: number[], key: string) => void;
-    ontap?: (id: number) => void;
+    /** `at`: where the pointer was released (client px), so a game can tell a second tap in the same place from a tap elsewhere. */
+    ontap?: (id: number, at?: { x: number; y: number }) => void;
     onslot?: (key: string) => void;
     onlift?: (ids: number[]) => void;
     testid?: string;
@@ -487,7 +488,7 @@
       if (inputOff()) return;
       if (tap) {
         // a short, quick gesture is a tap that happened to lift the card: it goes home and the tap is played
-        if (p.id !== null) ontap?.(p.id);
+        if (p.id !== null) ontap?.(p.id, { x: e.clientX, y: e.clientY });
         return;
       }
       if (z) ondrop?.(ids, z.key);
@@ -499,7 +500,7 @@
       const tr = frame.getBoundingClientRect();
       if (!insideWithSlop(e.clientX - tr.left, e.clientY - tr.top, p.target)) return;
     }
-    if (p.id !== null) ontap?.(p.id);
+    if (p.id !== null) ontap?.(p.id, { x: e.clientX, y: e.clientY });
     else if (p.slot !== null) onslot?.(p.slot);
   }
 

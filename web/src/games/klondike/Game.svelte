@@ -12,10 +12,11 @@
   import { play as sfx, unlockSound } from '../../lib/sound';
   import { toast } from '../../lib/toast.svelte';
   import { ui } from '../../lib/ui.svelte';
-  import { cardViews, colOf, dropZones, geometry, slotViews } from './layout';
+  import { cardViews, colOf, dropZones, geometry, slotViews, steps } from './layout';
   import { createSolver } from './solverClient';
-  import { doubleTapTail, flippedCards, preferHint, stockTapRefused, tooFresh } from './taps';
-  import type { TakenFrom } from './taps';
+  import { DRAW_STEP_MS, flippedCards, preferHint, stockTapRefused, tooFresh, wasteNextUnseen, wasteShown } from './taps';
+  import { tapGuarded, tapSpot } from '../../lib/cards/tapGuard';
+  import type { TapAt, TapSpot } from '../../lib/cards/tapGuard';
 
   let { puzzle, state: gs, update, ctx }: GameProps<KPuzzle, KState> = $props();
 
@@ -130,7 +131,7 @@
   function staggerFor(prev: KState, next: KState): Map<number, number> {
     const m = new Map<number, number>();
     if (next.waste.length > prev.waste.length && next.stock.length < prev.stock.length) {
-      next.waste.slice(prev.waste.length).forEach((c, i) => m.set(c, i * 70));
+      next.waste.slice(prev.waste.length).forEach((c, i) => m.set(c, i * DRAW_STEP_MS));
     } else if (prev.stock.length === 0 && next.stock.length > 0 && next.waste.length === 0) {
       const n = prev.waste.length;
       const step = Math.min(14, 420 / Math.max(1, n));
@@ -151,7 +152,7 @@
     const rec = next.undo[next.undo.length - 1]!;
     const kind = mvKind(rec);
     if (kind === K.DRAW) {
-      for (let i = 0; i < mvN(rec); i++) sfx('flip', i * 70);
+      for (let i = 0; i < mvN(rec); i++) sfx('flip', i * DRAW_STEP_MS);
       return;
     }
     if (kind === K.RECYCLE) {
@@ -206,8 +207,8 @@
   const upAt = new Map<number, number>();
   /** When the stock last drew a card: a tap right after the LAST draw must not turn the waste over unseen (see stockTapRefused). */
   let lastDrawAt = -Infinity;
-  /** The pile the last tap played a card from, and when: a second tap on it is the tail of a double tap. */
-  let taken: TakenFrom | null = null;
+  /** Where the last pointer tap that played a move landed, and when: a second tap in that place is the tail of a double tap. */
+  let taken: TapSpot | null = null;
   const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function srcOf(id: number): Source | null {
@@ -220,8 +221,16 @@
   }
   const runOf = (src: Source): number[] => (src.k === 't' ? gs.tab[src.col]!.slice(src.idx) : [src.k === 'w' ? gs.waste[gs.waste.length - 1]! : cardOf(src.suit, gs.found[src.suit]!)]);
 
-  /** `pointer`: the tap is a click or a touch (a double click has a second one); a key press is always deliberate. */
-  function tapSource(src: Source, pointer = false): void {
+  /** The face-up fan step (px) of the pile a tap took from, as the table shows it now: what the guard's radius is measured against. */
+  function fanStep(src: Source): number | undefined {
+    if (!geo) return undefined;
+    if (src.k === 't') return steps(geo, gs.down[src.col]!, gs.tab[src.col]!.length - gs.down[src.col]!).fu;
+    if (src.k === 'w' && wasteShown(draw, gs.waste.length) > 1) return Math.hypot(geo.wasteStep.x, geo.wasteStep.y);
+    return undefined;
+  }
+
+  /** `at`: where a click or touch landed (a double click has a second one); a key press has no place and is always deliberate. */
+  function tapSource(src: Source, at?: TapAt): void {
     if (locked) return;
     const ids = runOf(src);
     const card = ids[0]!;
@@ -236,17 +245,23 @@
       }
     }
     if (src.k === 'f') return; // taking a card back off a foundation is a drag, never an accident
-    // the second click of a double click lands on the card the first one uncovered: it is not a request to play that one too
-    if (pointer && doubleTapTail(taken, src.k === 't' ? `t${src.col}` : 'waste', performance.now())) return;
     // the card Hint points at plays the hinted move, whatever the solver's other favourite would be
     const opts = preferHint(options(gs, src), hintOn && hint && !hint.stock && hint.card === card ? hint.move : null);
     const next = opts.length ? play(gs, opts[0]!.move, draw) : null;
+    // a card with no move is refused first (shake, sound), so the guard below never swallows that tap in silence
     if (!next) {
       reject(ids);
       return;
     }
+    // the second click of a double click lands in the same place, on the card the first one uncovered: it is not a request to play that one too
+    if (tapGuarded(taken, at, performance.now())) {
+      ctx.haptic('tap');
+      return;
+    }
     lastTap = { card, prev: gs, opts, i: 0, expect: next.moves };
-    taken = { pile: src.k === 't' ? `t${src.col}` : 'waste', at: performance.now() };
+    // the card under the finger afterwards was unseen when a column card turned up, or when the waste had not shown its next card
+    const unseen = src.k === 'w' ? wasteNextUnseen(draw, gs.waste.length) : !!mvFlip(next.undo[next.undo.length - 1]!);
+    taken = at ? tapSpot(at, performance.now(), unseen, fanStep(src)) : null;
     commit(gs, next, 'play', opts[0]!.dest.k === 'f' ? 'ok' : 'tap');
     if (opts.length > 1 && !tipShown && !isWon(next)) {
       tipShown = true;
@@ -386,13 +401,13 @@
     if (!next || !pick) return;
     commit(gs, next, 'play', pick.dest.k === 'f' ? 'ok' : 'tap');
   }
-  function ontap(id: number): void {
+  function ontap(id: number, at?: TapAt): void {
     const v = base[id];
     if (!v || locked) return;
     if (v.pile === 'stock') return doDraw();
     if (tooFresh(upAt.get(id), performance.now())) return; // the second tap of a double tap: the card has not been seen yet
     const src = srcOf(id);
-    if (src) tapSource(src, true);
+    if (src) tapSource(src, at);
     else if (v.pile === 'waste') reject([id]); // a card under the top of a fanned waste
   }
   function onslot(key: string): void {
@@ -566,8 +581,8 @@
   .act .short {
     display: none;
   }
-  /* four buttons on a narrow phone: the long word would push the last one against the edge of the screen */
-  @media (max-width: 420px) {
+  /* four buttons on a phone: the long word does not fit its share of the bar with a margin (it touched the edges on a 430 px iPhone) */
+  @media (max-width: 480px) {
     .bar {
       gap: 6px;
     }
@@ -576,6 +591,19 @@
     }
     .act .short {
       display: inline;
+    }
+  }
+  /* the smallest phones (up to 359 px): the icon and the word sit a little closer and the type is a step smaller, and the bar gives
+     two px of its gap and four of its side padding to the buttons, so each label keeps 4 px inside its button at 320 px */
+  @media (max-width: 359px) {
+    .bar {
+      gap: 4px;
+      padding-left: calc(6px + var(--sal));
+      padding-right: calc(6px + var(--sar));
+    }
+    .act {
+      gap: 4px;
+      font-size: 0.88rem;
     }
   }
   .act.fin:not(:disabled) {

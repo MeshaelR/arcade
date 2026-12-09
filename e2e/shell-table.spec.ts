@@ -342,3 +342,38 @@ test.describe('history on a desktop window', () => {
     await isTable(true);
   });
 });
+
+// ── a daily on a wide window: the clock and the info button end the row, as they do in a random game ───────────────
+
+for (const { w, h, mobile } of [
+  { w: 1280, h: 800, mobile: false },
+  { w: 768, h: 1024, mobile: true },
+]) {
+  test.describe(`a daily table game at ${w}x${h}`, () => {
+    test.use({ viewport: { width: w, height: h }, ...(mobile ? {} : { isMobile: false, hasTouch: false, deviceScaleFactor: 1 }) });
+
+    for (const [game, board] of [
+      ['klondike', 'kl-board'],
+      ['spider', 'sp-board'],
+    ] as const) {
+      test(`${game}: the info button is at the right edge of the header, daily like random`, async ({ page }) => {
+        await createProfile(page, uniqueName('Hw'));
+        const edge = async () => {
+          const top = (await page.getByTestId('shell-top').boundingBox())!;
+          const info = (await page.getByTestId('shell-info').boundingBox())!;
+          const timer = (await page.getByTestId('shell-timer').boundingBox())!;
+          expect(timer.x + timer.width, 'the clock sits just before the info button').toBeLessThanOrEqual(info.x + 1);
+          return top.x + top.width - (info.x + info.width);
+        };
+        await page.goto(`/play/${game}`);
+        await expect(page.getByTestId('game-shell')).toHaveAttribute('data-mode', 'daily');
+        await expect(page.getByTestId(board)).toBeVisible();
+        expect(await edge(), 'daily: the info button reaches the right edge').toBeLessThan(16);
+        await page.goto(`/play/${game}?seed=${SEED}`);
+        await expect(page.getByTestId('game-shell')).toHaveAttribute('data-mode', 'random');
+        await expect(page.getByTestId(board)).toBeVisible();
+        expect(await edge(), 'random: the same').toBeLessThan(16);
+      });
+    }
+  });
+}

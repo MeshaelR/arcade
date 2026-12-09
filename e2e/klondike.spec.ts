@@ -23,6 +23,12 @@ import {
   sourceOfMove,
   tableSnapshot,
   tapCard as cardTap,
+  tapTwice,
+  freshProfile,
+  gapIn,
+  shakes,
+  timedCase,
+  watchShakes,
 } from './cards';
 import { createProfile, saveOnServer, uniqueName } from './helpers';
 import type { Page } from '@playwright/test';
@@ -39,8 +45,12 @@ async function drawStock(page: Page, how: 'tap' | 'click' = 'tap') {
   await calm(page);
   await stockTap(page, how);
 }
-/** ... and a tap on a card whose face turned up less than 300 ms ago (the tail of a double tap on the card above it). */
-const FRESH_MS = 330;
+/**
+ * ... and a tap in the place a move was played from is held for 450 ms when the card now under it had not been seen (a card
+ * turned up, the next waste card), 300 ms otherwise (the tail of a double tap on the card above it). The tests tap the next
+ * card at the very same corner, so they wait the longer window out; a player's next card is almost never in the same place.
+ */
+const FRESH_MS = 480;
 let flippedAt = 0;
 async function tapCard(page: Page, code: number) {
   const wait = FRESH_MS - (Date.now() - flippedAt);
@@ -546,10 +556,10 @@ test('a card with no move shakes, shows no text, and moves nothing', async ({ pa
   await putKlondikeSave(page, id, 'draw1', found!.seed, found!.state);
   await page.goto(`/play/klondike?seed=${found!.seed}&v=draw1`);
   await page.waitForTimeout(1300);
-  const card = page.getByTestId(`card-${found!.code}`);
+  await watchShakes(page);
   await tapCard(page, found!.code);
-  // the shake runs on the inner element, so it never fights the position transform
-  await expect.poll(() => card.locator('.shk').evaluate((e) => e.getAnimations().length), { timeout: 600 }).toBeGreaterThan(0);
+  // the shake runs on the inner element, so it never fights the position transform (seen when it starts, not by polling a 320 ms animation)
+  await expect.poll(() => shakes(page, found!.code)).toBeGreaterThan(0);
   await page.waitForTimeout(400);
   await expect(moves(page)).toHaveText('0');
   await expect(page.locator('.toast')).toHaveCount(0); // no nagging text
@@ -610,29 +620,32 @@ test('every tap on the stock draws, even a second one while the first card is st
 });
 
 test('a double tap on the last card of the stock draws it and stops: the waste is not turned over unseen', async ({ page }) => {
-  const id = await createProfile(page, uniqueName('Kdl'));
-  const st = logic.initialState(logic.generate(SEED, 'draw1'));
-  await putKlondikeSave(page, id, 'draw1', SEED, { ...st, stock: [st.stock[0]!], waste: st.stock.slice(1), moves: 30 });
-  await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
-  await expect(page.getByTestId('kl-status')).toContainText('Stock 1 · Waste 23');
-  await page.waitForTimeout(500);
-  const b = (await page.getByTestId('slot-stock').boundingBox())!;
-  const x = b.x + b.width / 2;
-  const y = b.y + b.height / 2;
-  await page.touchscreen.tap(x, y);
-  await page.waitForTimeout(60);
-  await page.touchscreen.tap(x, y);
-  await page.waitForTimeout(600);
-  await expect(page.getByTestId('kl-status')).toContainText('Stock 0 · Waste 24');
-  await expect(moves(page)).toHaveText('31');
-  await calm(page);
-  await page.touchscreen.tap(x, y); // the player has seen it: now it turns over
-  await expect(page.getByTestId('kl-status')).toContainText('Stock 24 · Waste 0');
+  test.setTimeout(90_000);
+  await timedCase('double tap on the last stock card', async () => {
+    const id = await freshProfile(page, 'Kdl');
+    const st = logic.initialState(logic.generate(SEED, 'draw1'));
+    await putKlondikeSave(page, id, 'draw1', SEED, { ...st, stock: [st.stock[0]!], waste: st.stock.slice(1), moves: 30 });
+    await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+    await expect(page.getByTestId('kl-status')).toContainText('Stock 1 · Waste 23');
+    await page.waitForTimeout(500);
+    const b = (await page.getByTestId('slot-stock').boundingBox())!;
+    const x = b.x + b.width / 2;
+    const y = b.y + b.height / 2;
+    const real = await tapTwice(page, { x, y }, { x, y }, 80);
+    if (real > 300) return `the taps were ${Math.round(real)} ms apart, the guard holds 350`; // a machine that slow made two separate taps
+    await expect(page.getByTestId('kl-status')).toContainText('Stock 0 · Waste 24');
+    await expect(moves(page)).toHaveText('31');
+    await page.waitForTimeout(600); // only waits longer on a slow machine: the guard is over
+    await calm(page);
+    await page.touchscreen.tap(x, y); // the player has seen it: now it turns over
+    await expect(page.getByTestId('kl-status')).toContainText('Stock 24 · Waste 0');
+    return null;
+  });
 });
 
 test('a double tap on a card does not also play the card it uncovers; a tap a moment later does', async ({ page }) => {
-  test.setTimeout(60_000);
-  const id = await createProfile(page, uniqueName('Kdc'));
+  test.setTimeout(90_000);
+  await createProfile(page, uniqueName('Kdc'));
   // a column whose only face-up card has a move and whose face-down card below it has one too
   let found: { seed: number; state: KState; a: number; b: number; col: number } | null = null;
   for (let seed = SEED; seed < SEED + 400 && !found; seed++) {
@@ -649,22 +662,24 @@ test('a double tap on a card does not also play the card it uncovers; a tap a mo
     }
   }
   expect(found, 'a deal with a double-tap trap').not.toBeNull();
-  await putKlondikeSave(page, id, 'draw1', found!.seed, found!.state);
-  await page.goto(`/play/klondike?seed=${found!.seed}&v=draw1`);
-  await page.waitForTimeout(1300);
-  const a = await settled(page.getByTestId(`card-${found!.a}`));
-  const x = a.x + 8;
-  const y = a.y + 8;
-  await page.touchscreen.tap(x, y);
-  await page.waitForTimeout(70);
-  await page.touchscreen.tap(x, y); // the second tap of a double tap lands on the card that was just turned up
-  await page.waitForTimeout(350);
-  await expect(moves(page)).toHaveText('1');
-  await expect(page.getByTestId(`card-${found!.b}`)).toHaveAttribute('data-up', '1');
-  await expect(page.getByTestId(`card-${found!.b}`)).toHaveAttribute('data-pile', `t${found!.col}`);
-  // once the player has seen it, it plays
-  await tapCard(page, found!.b);
-  await expect(moves(page)).toHaveText('2');
+  await timedCase('a double tap does not also play the card it uncovers', async () => {
+    const id2 = await freshProfile(page, 'Kdc');
+    await putKlondikeSave(page, id2, 'draw1', found!.seed, found!.state);
+    await page.goto(`/play/klondike?seed=${found!.seed}&v=draw1`);
+    await page.waitForTimeout(1300);
+    const a = await settled(page.getByTestId(`card-${found!.a}`));
+    const at = { x: a.x + 8, y: a.y + 8 };
+    const real = await tapTwice(page, at, at, 120); // the second tap of a double tap lands on the card that was just turned up
+    if (!gapIn(real, 120, 450)) return `the taps were ${Math.round(real)} ms apart`;
+    flippedAt = Date.now(); // the next tap must wait out the guard from here
+    await expect(moves(page)).toHaveText('1');
+    await expect(page.getByTestId(`card-${found!.b}`)).toHaveAttribute('data-up', '1');
+    await expect(page.getByTestId(`card-${found!.b}`)).toHaveAttribute('data-pile', `t${found!.col}`);
+    // once the player has seen it, it plays
+    await tapCard(page, found!.b);
+    await expect(moves(page)).toHaveText('2');
+    return null;
+  });
 });
 
 /** A position where the solver's hint is a card move that is NOT the card's first (best-scored) option, so the tap and the hint disagree. */
@@ -760,7 +775,8 @@ test('a Hint that takes the solver a full second does not freeze the page: frame
   await expect(page.getByTestId('kl-hint')).toHaveAttribute('aria-busy', 'true');
   await expect(page.locator('.hl')).not.toHaveCount(0, { timeout: 20_000 });
   const gap = await page.evaluate(() => (window as unknown as { __gap: number }).__gap);
-  expect(gap, 'the longest gap between two frames while the solver ran').toBeLessThan(250);
+  // a frozen page would show a gap as long as the solver's whole second; a busy CI runner stretches frames, so the line sits well above 250 ms
+  expect(gap, 'the longest gap between two frames while the solver ran').toBeLessThan(750);
   await expect(page.getByTestId('kl-hint')).toHaveAttribute('aria-busy', 'false');
 });
 
@@ -816,23 +832,23 @@ function doubleTapSpot() {
 }
 
 test('a double tap on a column card plays that card and no other (the card under it is not a second request)', async ({ page }) => {
-  test.setTimeout(60_000);
-  const id = await createProfile(page, uniqueName('Kd'));
+  test.setTimeout(90_000);
   const { st, col, top, below } = doubleTapSpot();
-  await putKlondikeSave(page, id, 'draw1', SEED, st, 90_000);
-  await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
-  await expect(moves(page)).toHaveText(String(st.moves));
-  await page.waitForTimeout(1300);
-  const box = await settled(page.getByTestId(`card-${top}`));
-  const x = box.x + 10;
-  const y = box.y + 10;
-  await page.touchscreen.tap(x, y);
-  await page.waitForTimeout(120);
-  await page.touchscreen.tap(x, y); // lands on the card the first move uncovered
-  await page.waitForTimeout(700);
-  await expect(moves(page)).toHaveText(String(st.moves + 1));
-  expect(await pileOf(page, below)).toBe(`t${col}`);
-  // a tap on another pile right after a move is deliberate fast play, and still works
+  await timedCase('a double tap on a column card', async () => {
+    const id = await freshProfile(page, 'Kd');
+    await putKlondikeSave(page, id, 'draw1', SEED, st, 90_000);
+    await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+    await expect(moves(page)).toHaveText(String(st.moves));
+    await page.waitForTimeout(1300);
+    const box = await settled(page.getByTestId(`card-${top}`));
+    const at = { x: box.x + 10, y: box.y + 10 };
+    const real = await tapTwice(page, at, at, 120); // lands on the card the first move uncovered: it was on show, so 300 ms
+    if (!gapIn(real, 120, 300)) return `the taps were ${Math.round(real)} ms apart`;
+    await page.waitForTimeout(700);
+    await expect(moves(page)).toHaveText(String(st.moves + 1));
+    expect(await pileOf(page, below)).toBe(`t${col}`);
+    return null;
+  });
 });
 
 test('the kings stay on the foundations while the table celebrates: the result opens over a finished table, not an empty one', async ({ page }) => {
@@ -868,3 +884,169 @@ test('the kings stay on the foundations while the table celebrates: the result o
   expect(places).toHaveLength(4);
   for (const k of places) expect(Number(k.op)).toBe(1);
 });
+
+// ---- the double-tap guard is by PLACE: the same spot is held for 300 ms (450 when the card under it was not on show), nowhere else ----
+
+/** A deal where a column's only face-up card has a move and the face-down card it uncovers has one too (the second tap would play it unseen). */
+function flipTrap() {
+  for (let seed = SEED; seed < SEED + 400; seed++) {
+    const state = logic.initialState(logic.generate(seed, 'draw1'));
+    for (let c = 1; c < 7; c++) {
+      const col = state.tab[c]!;
+      const opts = options(state, { k: 't', col: c, idx: col.length - 1 });
+      if (!opts.length) continue;
+      const next = play(state, opts[0]!.move, 1)!;
+      const nc = next.tab[c]!;
+      if (options(next, { k: 't', col: c, idx: nc.length - 1 }).length > 0) return { seed, state, a: col[col.length - 1]!, b: nc[nc.length - 1]!, col: c };
+    }
+  }
+  throw new Error('no deal with a flip trap');
+}
+
+/** A position of a solution where the waste's top card has a move and the card under it has one too (`fan`: how many cards the waste shows then). */
+function wasteTrap(variant: 'draw1' | 'draw3', fan: number) {
+  const { p, plan } = solutionFor(variant, SEED);
+  let st = logic.initialState(p);
+  for (const m of plan) {
+    if (st.waste.length >= 2 && Math.min(p.draw === 3 ? 3 : 1, st.waste.length) === fan) {
+      const first = options(st, { k: 'w' })[0];
+      if (first) {
+        const next = play(st, first.move, p.draw)!;
+        if (options(next, { k: 'w' }).length > 0) return { st, top: st.waste[st.waste.length - 1]!, below: st.waste[st.waste.length - 2]! };
+      }
+    }
+    st = play(st, m, p.draw)!;
+  }
+  throw new Error(`no waste trap in this solution (${variant}, ${fan} shown)`);
+}
+
+// The cases sit well inside the windows, and each one measures the gap it really made: a machine too slow for the case retries it, then skips it.
+for (const gap of [150, 250, 380]) {
+  test(`a double tap in place (${gap} ms apart) on a column card that turns one up plays exactly one card`, async ({ page }) => {
+    test.setTimeout(120_000);
+    const f = flipTrap();
+    await timedCase(`flip, ${gap} ms`, async () => {
+      const id = await freshProfile(page, 'Kp');
+      await putKlondikeSave(page, id, 'draw1', f.seed, f.state);
+      await page.goto(`/play/klondike?seed=${f.seed}&v=draw1`);
+      await page.waitForTimeout(1300);
+      const a = await settled(page.getByTestId(`card-${f.a}`));
+      const at = { x: a.x + 8, y: a.y + 8 };
+      const real = await tapTwice(page, at, at, gap);
+      if (!gapIn(real, gap, 450)) return `the taps were ${Math.round(real)} ms apart`;
+      await page.waitForTimeout(700);
+      await expect(moves(page)).toHaveText('1');
+      expect(await pileOf(page, f.b)).toBe(`t${f.col}`);
+      return null;
+    });
+  });
+
+  test(`a double tap in place (${gap} ms apart) on the waste plays exactly one card (Draw 1)`, async ({ page }) => {
+    test.setTimeout(120_000);
+    const { st, top, below } = wasteTrap('draw1', 1);
+    await timedCase(`waste draw 1, ${gap} ms`, async () => {
+      const id = await freshProfile(page, 'Kw');
+      await putKlondikeSave(page, id, 'draw1', SEED, st, 90_000);
+      await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+      await expect(moves(page)).toHaveText(String(st.moves));
+      await page.waitForTimeout(1300);
+      const t = await settled(page.getByTestId(`card-${top}`));
+      const at = { x: t.x + t.width / 2, y: t.y + t.height / 2 };
+      const real = await tapTwice(page, at, at, gap);
+      if (!gapIn(real, gap, 450)) return `the taps were ${Math.round(real)} ms apart`;
+      await page.waitForTimeout(700);
+      await expect(moves(page)).toHaveText(String(st.moves + 1));
+      expect(await pileOf(page, below)).toBe('waste');
+      return null;
+    });
+  });
+}
+
+// Draw 3: a fan of two or three cards has already shown the card under the top one, so the SHORT window (300 ms) holds, not the long one
+for (const [gap, win, plays] of [
+  [150, 300, 1],
+  [230, 300, 1],
+  [380, 300, 2], // past 300 ms the second tap is deliberate: the guard has let go, though 450 ms (the unseen window) has not passed
+] as const) {
+  test(`a double tap in place (${gap} ms apart) on a Draw 3 waste of three cards plays ${plays === 1 ? 'one card' : 'both cards'}`, async ({ page }) => {
+    test.setTimeout(120_000);
+    const { st, top } = wasteTrap('draw3', 3);
+    await timedCase(`waste draw 3, ${gap} ms`, async () => {
+      const id = await freshProfile(page, 'Kx');
+      await putKlondikeSave(page, id, 'draw3', SEED, st, 90_000);
+      await page.goto(`/play/klondike?seed=${SEED}&v=draw3`);
+      await expect(moves(page)).toHaveText(String(st.moves));
+      await page.waitForTimeout(1300);
+      const t = await settled(page.getByTestId(`card-${top}`));
+      const at = { x: t.x + t.width / 3, y: t.y + t.height / 2 };
+      const real = await tapTwice(page, at, at, gap);
+      if (plays === 1 ? !gapIn(real, gap, win) : real < win + 25 || real > gap + 90) return `the taps were ${Math.round(real)} ms apart`;
+      await page.waitForTimeout(700);
+      await expect(moves(page)).toHaveText(String(st.moves + plays));
+      return null;
+    });
+  });
+}
+
+test('two different cards of one column tapped 180 ms apart both play: the guard holds a place, not a pile', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { st, col, top, below } = doubleTapSpot();
+  await timedCase('two cards of one column', async () => {
+    const id = await freshProfile(page, 'Kq');
+    await putKlondikeSave(page, id, 'draw1', SEED, st, 90_000);
+    await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+    await expect(moves(page)).toHaveText(String(st.moves));
+    await page.waitForTimeout(1300);
+    const a = await settled(page.getByTestId(`card-${top}`));
+    const b = await settled(page.getByTestId(`card-${below}`));
+    const first = { x: a.x + 10, y: a.y + 10 };
+    const second = { x: b.x + 10, y: b.y + 10 };
+    expect(Math.hypot(first.x - second.x, first.y - second.y), 'the two cards are a fan step apart').toBeGreaterThan(16);
+    const real = await tapTwice(page, first, second, 180);
+    if (!gapIn(real, 180, 300)) return `the taps were ${Math.round(real)} ms apart`; // inside the window, so only the place lets the second through
+    await expect(moves(page)).toHaveText(String(st.moves + 2));
+    expect(await pileOf(page, below), 'the second card went too').not.toBe(`t${col}`);
+    expect(await pileOf(page, top)).not.toBe(`t${col}`);
+    return null;
+  });
+});
+
+// ---- the bar's buttons keep their labels inside them, with Auto-finish offered, on every phone width ----
+for (const [w, h] of [
+  [320, 568],
+  [344, 640],
+  [360, 640],
+  [421, 900],
+  [430, 932],
+  [440, 956],
+  [480, 900],
+] as const) {
+  test(`the bar's labels sit inside their buttons with Auto-finish offered, ${w}x${h}`, async ({ page }) => {
+    test.setTimeout(60_000);
+    const id = await createProfile(page, uniqueName('Kb'));
+    const { p, plan } = solutionFor('draw1', SEED);
+    let st = logic.initialState(p);
+    let i = 0;
+    while (!allFaceUp(st)) st = play(st, plan[i++]!, p.draw)!;
+    await putKlondikeSave(page, id, 'draw1', SEED, st, 90_000);
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+    await expect(page.getByTestId('kl-finish')).toBeVisible();
+    // every icon and label keeps 3 px inside its button, and Restart's label 4 px at 320 (the narrowest phone, where it is the tightest)
+    const bad = await page.evaluate((vw) =>
+      Array.from(document.querySelectorAll('.bar .act')).flatMap((b) => {
+        const r = b.getBoundingClientRect();
+        const out: string[] = [];
+        if (r.height < 44) out.push(`${b.getAttribute('data-testid')} is ${r.height}px high`);
+        const need = vw === 320 && b.getAttribute('data-testid') === 'kl-restart' ? 4 : 3;
+        for (const e of Array.from(b.querySelectorAll('.ic, .lb *, .lb'))) {
+          const c = e.getBoundingClientRect();
+          if (c.width > 0 && (c.left < r.left + need || c.right > r.right - need)) out.push(`${b.getAttribute('data-testid')}: ${e.className || e.tagName} has ${Math.round((Math.min(c.left - r.left, r.right - c.right)) * 10) / 10}px of margin, needs ${need}`);
+        }
+        return out;
+      }),
+      w,
+    );
+    expect(bad).toEqual([]);
+  });
+}

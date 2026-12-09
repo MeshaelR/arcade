@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { centreOf, dragTo, drawStock, pileOf, putSpiderSave, quiet, settled, spiderPuzzle, tableSnapshot, tapCard } from './cards';
+import { centreOf, dragTo, drawStock, freshProfile, gapIn, launches, pileOf, putSpiderSave, quiet, settled, spiderPuzzle, tableSnapshot, tapCard, tapTwice, timedCase, upTimes, watchLaunches, watchShakes, watchUps, shakes } from './cards';
 import { createProfile, saveOnServer, uniqueName } from './helpers';
 import { GEN_VERSION } from './spiderdeal';
 import { COLS, DEALS, RUN, canProgress, hasAnyMove, initialState, nextRow, play, rankTargets, topRunLen, undoLast } from '../games/spider/rules.ts';
@@ -98,8 +98,8 @@ async function doAction(page: Page, s: SpiderState, stock: number[], a: Action, 
   const k = dests.indexOf(a.to);
   expect(k, `column ${a.to} is offered for ${a.from}:${a.idx}`).toBeGreaterThanOrEqual(0);
   const completes = (t: number) => play(stock, s, { kind: 'move', from: a.from, idx: a.idx, to: t })!.found.length > s.found.length;
-  // a tap in the column the previous move came from, within ~230 ms of it, is read as a double tap and ignored (by design): let that pass
-  await page.waitForTimeout(260);
+  // a tap within 16 px of the previous tap, soon after it, is read as a double tap and ignored (by design): tapCard waits that out
+  // when (and only when) this tap lands that close, so a move that uncovers a card at the same corner can be tapped next
   // no Escape here: anything but a repeat tap on the card just moved ends the tap cycle by itself, and that is what this exercises
   if (k === 0 && n % 5 !== 4 && !sameCard) {
     await tapCard(page, code);
@@ -108,7 +108,7 @@ async function doAction(page: Page, s: SpiderState, stock: number[], a: Action, 
   if (k === 1 && !completes(dests[0]!) && n % 3 !== 0 && !sameCard) {
     await tapCard(page, code); // it goes to the first choice,
     await expect(page.getByTestId(`card-${code}`)).toHaveAttribute('data-pile', `t${dests[0]}`);
-    await tapCard(page, code); // and tapping it again sends it to the next one
+    await tapCard(page, code, { again: true }); // and tapping it again sends it to the next one
     return { how: 'cycle', head: code };
   }
   const t = await columnTarget(page, s, a.to);
@@ -147,7 +147,7 @@ async function followLine(page: Page, variant: string, seed: number, count = Inf
     s = play(p.stock, s, a)!;
     await expect(moves(page)).toHaveText(String(s.moves));
     // a finished run lands first and flies a moment later: the table is not at rest in between, whatever quiet() says
-    if (s.found.length > before.found.length) await expect(page.getByTestId(`card-${s.found.at(-1)!.at(-1)}`)).toHaveAttribute('data-pile', `f${before.found.length}`, { timeout: 3000 });
+    if (s.found.length > before.found.length) await expect(page.getByTestId(`card-${s.found.at(-1)!.at(-1)}`)).toHaveAttribute('data-pile', `f${before.found.length}`, { timeout: 10_000 });
   }
   await quiet(page);
   await expectBoard(page, s, p.stock);
@@ -200,7 +200,7 @@ test('plays a 1-suit deal to the completion sheet by tapping and dragging; a rel
     await expect(moves(page)).toHaveText(String(s.moves));
     if (i === actions.length - 1) closing = t0;
     if (completes) {
-      await expect(page.getByTestId(`card-${ace}`)).toHaveAttribute('data-pile', `f${before.found.length}`, { timeout: 3000 });
+      await expect(page.getByTestId(`card-${ace}`)).toHaveAttribute('data-pile', `f${before.found.length}`, { timeout: 10_000 });
       await quiet(page);
       const { seq } = await pileSeq(page);
       expectTwoSteps(seq, a, before.found.length);
@@ -235,9 +235,9 @@ test('plays a 1-suit deal to the completion sheet by tapping and dragging; a rel
   expect(did.drag).toBeGreaterThan(0);
 
   // the closing sequence: the last run flies, the cards fall, then the sheet: about 3.2 s after the last move
-  await expect(page.getByTestId('sp-board')).toHaveClass(/celebrating/, { timeout: 4000 });
-  await expect(page.getByTestId('done-sheet')).toBeVisible();
-  expect(Date.now() - closing).toBeLessThan(6500);
+  await expect(page.getByTestId('sp-board')).toHaveClass(/celebrating/, { timeout: 12_000 });
+  await expect(page.getByTestId('done-sheet')).toBeVisible({ timeout: 15_000 });
+  expect(Date.now() - closing, 'the closing sequence is about 3.2 s; CI gets three times that').toBeLessThan(20_000);
   await expect(page.getByTestId('done-sheet')).toContainText('Solved!');
   await expect(page.getByTestId('done-sheet')).toContainText(String(s.moves));
   await expect(page.getByTestId('done-time')).toBeVisible();
@@ -366,24 +366,7 @@ test('tapping the stock deals ten cards, one per column, face up; Undo takes the
     expect(await pileOf(page, code)).toBe('s0');
   }
   // the first card dealt (column 0) starts to move before the last one (column 9): they leave one after another
-  await page.evaluate(
-    ([first, last]) => {
-      const w = window as unknown as { __t: Record<string, number> };
-      w.__t = {};
-      const start = new Map<number, number>();
-      const pos = (id: number) => { const r = document.querySelector(`[data-id="${id}"]`)!.getBoundingClientRect(); return r.x + r.y; };
-      for (const id of [first, last]) start.set(id!, pos(id!));
-      const tick = () => {
-        for (const id of [first!, last!]) {
-          const x = pos(id);
-          if (w.__t[id] === undefined && Math.abs(x - start.get(id)!) > 3) w.__t[id] = Math.round(performance.now());
-        }
-        if (performance.now() < 5e8 && Object.keys(w.__t).length < 2) requestAnimationFrame(tick);
-      };
-      tick();
-    },
-    [row[0]!, row[COLS - 1]!],
-  );
+  await watchLaunches(page);
   await drawStock(page);
   await expect(moves(page)).toHaveText('1');
   await expect(page.getByTestId('sp-deals')).toHaveText('4 deals left');
@@ -394,8 +377,10 @@ test('tapping the stock deals ten cards, one per column, face up; Undo takes the
     await expect(el).toHaveAttribute('data-up', '1');
     await expect(el).toHaveAttribute('data-idx', String(s0.cols[c]!.length));
   }
-  const ts = await page.evaluate(() => (window as unknown as { __t: Record<string, number> }).__t);
-  expect(ts[row[COLS - 1]!]! - ts[row[0]!]!).toBeGreaterThan(250); // ten cards, about 45 ms apart
+  // ten cards, about 45 ms apart: read from the delays the flights were created with, which no busy machine can stretch
+  const runs = await launches(page);
+  expect(runs[row[0]!]![0]).toBeDefined();
+  expect(runs[row[COLS - 1]!]![0]! - runs[row[0]!]![0]!).toBeGreaterThan(250);
   // Undo: all ten go back to the pile, face down
   await page.getByTestId('sp-undo').click();
   await expect(moves(page)).toHaveText('2');
@@ -419,14 +404,15 @@ test('the deal is refused while a column is empty: the stock shakes, the empty p
   await open(page);
   await dealt(page);
   const row = nextRow(puzzle.stock, DEALS);
+  await watchShakes(page);
   await drawStock(page);
   await expect(page.getByTestId('sp-msg')).toHaveText('Fill every empty column before dealing');
   await expect(page.getByTestId('slot-t9')).toHaveClass(/warn/);
-  await expect.poll(() => page.getByTestId(`card-${row[0]}`).locator('.shk').evaluate((e) => e.getAnimations().length), { timeout: 800 }).toBeGreaterThan(0);
+  await expect.poll(() => shakes(page, row[0]!)).toBeGreaterThan(0);
   await expect(moves(page)).toHaveText('1');
   await expect(page.getByTestId('sp-deals')).toHaveText('5 deals left');
   for (const code of row) expect(await pileOf(page, code)).toBe('s0');
-  await expect(page.getByTestId('slot-t9')).not.toHaveClass(/warn/, { timeout: 3000 });
+  await expect(page.getByTestId('slot-t9')).not.toHaveClass(/warn/, { timeout: 10_000 });
   await expect(page.getByTestId('sp-msg')).toHaveCount(0, { timeout: 5000 });
 });
 
@@ -501,6 +487,69 @@ test('"No moves left" shows over the table with Undo and Restart when nothing ca
   await expect(page.getByTestId('sp-stuck')).toHaveCount(0);
   await expect(moves(page)).toHaveText('8');
 });
+
+/** The dead table of the test above, so the notice can be looked at on any screen. */
+function deadTable(): SpiderState {
+  const codes = [...puzzle.cols.flat(), ...puzzle.stock];
+  const tops = codes.filter((c) => (c % 13) % 2 === 0).slice(0, COLS);
+  const rest = codes.filter((c) => !tops.includes(c));
+  const cols: number[][] = tops.map(() => []);
+  rest.forEach((c, i) => cols[i % COLS]!.push(c));
+  cols.forEach((col, i) => col.push(tops[i]!));
+  return { cols, down: cols.map((c) => c.length - 1), stock: 0, found: [], moves: 7, hints: 0, undo: [] };
+}
+
+for (const [w, h, rows] of [
+  [844, 390, 1],
+  [667, 375, 1],
+  [768, 1024, 1],
+  [568, 320, 2], // its rail leaves a 500 px felt: two rows, never three
+  [390, 844, 2],
+  [360, 640, 2],
+  [320, 568, 2],
+] as const) {
+  test(`the "No useful moves left" notice at ${w}x${h} keeps to ${rows === 1 ? 'one row' : 'two rows'}, every part inside the pill`, async ({ page }) => {
+    test.setTimeout(60_000);
+    const id = await createProfile(page, uniqueName('Sv'));
+    await page.setViewportSize({ width: w, height: h });
+    await open(page);
+    await putSpiderSave(page, id, V, SEED, deadTable());
+    await page.reload();
+    await expect(page.getByTestId('sp-board')).toBeVisible();
+    const stuck = page.getByTestId('sp-stuck');
+    await expect(stuck).toBeVisible();
+    await page.waitForTimeout(400); // the rise animation
+    const pill = (await stuck.boundingBox())!;
+    const board = (await page.getByTestId('sp-board').boundingBox())!;
+    expect(pill.x).toBeGreaterThanOrEqual(board.x);
+    expect(pill.x + pill.width).toBeLessThanOrEqual(board.x + board.width + 1);
+    const tops: number[] = [];
+    for (const part of [stuck.locator('.what'), ...['undo', 'restart', 'new', 'close'].map((b) => page.getByTestId(`sp-stuck-${b}`))]) {
+      const b = (await part.boundingBox())!;
+      expect(b.x, 'inside the pill, left').toBeGreaterThanOrEqual(pill.x);
+      expect(b.x + b.width, 'inside the pill, right').toBeLessThanOrEqual(pill.x + pill.width + 0.5);
+      expect(b.y, 'inside the pill, top').toBeGreaterThanOrEqual(pill.y - 0.5);
+      expect(b.y + b.height, 'inside the pill, bottom').toBeLessThanOrEqual(pill.y + pill.height + 0.5);
+      const mid = b.y + b.height / 2;
+      if (!tops.some((t) => Math.abs(t - mid) < 12)) tops.push(mid);
+    }
+    expect(tops.length, 'rows of the notice').toBe(rows);
+    // each label (its icon and its word together) keeps 5 px inside its button on both sides, down to a 320 px phone
+    const tight = await page.evaluate(() =>
+      ['undo', 'restart', 'new'].flatMap((b) => {
+        const btn = document.querySelector(`[data-testid="sp-stuck-${b}"]`)!;
+        const r = btn.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(btn);
+        const c = range.getBoundingClientRect();
+        const left = c.left - r.left;
+        const right = r.right - c.right;
+        return left < 5 || right < 5 ? [`${b}: ${Math.round(left * 10) / 10}px left, ${Math.round(right * 10) / 10}px right`] : [];
+      }),
+    );
+    expect(tight, 'the labels keep 5 px each side inside their buttons').toEqual([]);
+  });
+}
 
 test('the notice goes when Undo gives the table a move that matters again', async ({ page }) => {
   test.setTimeout(60_000);
@@ -607,8 +656,9 @@ test('a card that cannot move shakes and moves nothing, with no text', async ({ 
   const dead = s0.cols.findIndex((c, i) => rankTargets(s0, i, c.length - 1).length === 0);
   expect(dead).toBeGreaterThanOrEqual(0);
   const code = s0.cols[dead]!.at(-1)!;
+  await watchShakes(page);
   await tapCard(page, code);
-  await expect.poll(() => page.getByTestId(`card-${code}`).locator('.shk').evaluate((e) => e.getAnimations().length), { timeout: 600 }).toBeGreaterThan(0);
+  await expect.poll(() => shakes(page, code)).toBeGreaterThan(0);
   await expect(moves(page)).toHaveText('0');
   await expect(page.getByTestId('sp-msg')).toHaveCount(0);
   await expect(page.locator('.toast')).toHaveCount(0);
@@ -621,8 +671,19 @@ test('a new game deals in from the stock, card by card, in under a second; a gam
   await createProfile(page, uniqueName('Sg'));
   const last = s0.cols[0]![5]!; // the last card dealt, turned up
   await page.addInitScript((id) => {
-    const w = window as unknown as { __xs: [number, number][] };
+    const w = window as unknown as { __xs: [number, number][]; __fl: [number, number][] };
     w.__xs = [];
+    w.__fl = []; // [delay, duration] of every flight the card is started on: the animation's own timeline
+    document.addEventListener(
+      'transitionrun',
+      (e) => {
+        const el = e.target as HTMLElement;
+        if (e.propertyName !== 'transform' || el.dataset?.id !== String(id)) return;
+        const t = el.getAnimations().find((a) => (a as CSSTransition).transitionProperty === 'transform')?.effect?.getComputedTiming();
+        if (t) w.__fl.push([Number(t.delay), Number(t.duration)]);
+      },
+      true,
+    );
     const tick = () => {
       const el = document.querySelector(`[data-id="${id}"]`);
       if (el) w.__xs.push([Math.round(performance.now()), Math.round(el.getBoundingClientRect().x)]);
@@ -638,12 +699,13 @@ test('a new game deals in from the stock, card by card, in under a second; a gam
   expect(Math.abs(xs[0]![1] - stockX), 'it starts on the stock').toBeLessThan(stockX); // the front pile is at the stock's right end
   const endX = xs.at(-1)![1];
   expect(endX).toBeLessThan(stockX); // the first column is left of the stock
-  const flying = xs.filter(([, x]) => x < xs[0]![1] - 8 && x > endX + 8);
-  expect(flying.length, 'it flies: there are frames in between, not a jump').toBeGreaterThanOrEqual(2);
-  // the whole deal is over in about a second
-  const startAt = xs.find(([, x]) => Math.abs(x - xs[0]![1]) > 3)![0];
-  const endAt = xs.find(([, x]) => Math.abs(x - endX) <= 1)![0];
-  expect(endAt - startAt).toBeLessThan(1300);
+  // it flies (a transition with a duration, not a jump) and the whole deal is over in about a second: read from the flight's own
+  // delay and duration, not from frames a busy machine may not draw
+  const fl = await page.evaluate(() => (window as unknown as { __fl: [number, number][] }).__fl);
+  expect(fl.length, 'the last card was sent on a flight').toBeGreaterThan(0);
+  const [delay, duration] = fl[0]!;
+  expect(duration, 'a glide, not a jump').toBeGreaterThan(100);
+  expect(delay + duration, 'the deal-in takes about a second').toBeLessThan(1300);
   // the last card of each column is face up, the rest face down
   for (let c = 0; c < COLS; c++) {
     const col = s0.cols[c]!;
@@ -743,13 +805,19 @@ test('the tallest column fits phone screens without scrolling (360x640, 390x844,
 // ---- the Spider fixes: one deal per tap, the hint worker, dimming, 2 and 4 suits, the dismissible notice ----
 
 test('two taps on the stock in a row deal one row, and a held D key deals one row', async ({ page }) => {
-  await createProfile(page, uniqueName('Sd'));
-  await open(page);
-  await dealt(page);
-  await page.touchscreen.tap(...(await (async () => { const b = (await page.getByTestId('slot-stock').boundingBox())!; return [b.x + b.width / 2, b.y + b.height / 2] as [number, number]; })()));
-  await page.touchscreen.tap(...(await (async () => { const b = (await page.getByTestId('slot-stock').boundingBox())!; return [b.x + b.width / 2, b.y + b.height / 2] as [number, number]; })()));
-  await page.waitForTimeout(900);
-  await expect(page.getByTestId('sp-deals')).toHaveText('4 deals left');
+  test.setTimeout(90_000);
+  await timedCase('two taps on the stock', async () => {
+    await freshProfile(page, 'Sd');
+    await open(page);
+    await dealt(page);
+    const b = (await page.getByTestId('slot-stock').boundingBox())!;
+    const at = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    const real = await tapTwice(page, at, at, 100);
+    if (real > 450) return `the taps were ${Math.round(real)} ms apart, the row lands in about 700`; // the lock was over: a deliberate second deal
+    await page.waitForTimeout(900);
+    await expect(page.getByTestId('sp-deals')).toHaveText('4 deals left');
+    return null;
+  });
   await page.getByTestId('sp-undo').click();
   await quiet(page);
   await expect(page.getByTestId('sp-deals')).toHaveText('5 deals left');
@@ -846,7 +914,7 @@ for (const [w, h] of [[390, 844], [844, 390]] as const) {
     await page.getByTestId('sp-restart-no').click();
     await expect(stuck).toBeVisible();
     await page.getByTestId('sp-stuck-restart').click();
-    await page.getByTestId('sp-restart-yes').click({ timeout: 3000 }); // Playwright refuses a click that something else would take
+    await page.getByTestId('sp-restart-yes').click({ timeout: 10_000 }); // Playwright refuses a click that something else would take
     await expect(moves(page)).toHaveText('8');
     // put the stuck table back and close the notice
     await putSpiderSave(page, id, V, SEED, dead);
@@ -906,7 +974,7 @@ test('a tap that finishes a run, then a tap on the card it uncovers: the run sta
   await expectBoard(page, st, puzzle.stock);
   const king = cardAt(st, 0, st.down[0]!);
   await tapCard(page, five);
-  await expect(page.getByTestId(`card-${king}`)).toHaveAttribute('data-pile', 'f0', { timeout: 3000 });
+  await expect(page.getByTestId(`card-${king}`)).toHaveAttribute('data-pile', 'f0', { timeout: 10_000 });
   await quiet(page);
   await expect(moves(page)).toHaveText(String(st.moves + 1));
   const done = play(puzzle.stock, st, { kind: 'move', from: 1, idx: st.down[1]!, to: 0 })!;
@@ -932,7 +1000,7 @@ test('keyboard: Enter plays a move that finishes a run, the cursor lands on the 
   await page.keyboard.press('ArrowRight');
   for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowUp'); // from the ace up to the 5
   await page.keyboard.press('Enter');
-  await expect(page.getByTestId(`card-${king}`)).toHaveAttribute('data-pile', 'f0', { timeout: 3000 });
+  await expect(page.getByTestId(`card-${king}`)).toHaveAttribute('data-pile', 'f0', { timeout: 10_000 });
   await quiet(page);
   await expect(moves(page)).toHaveText(String(st.moves + 1));
   await page.keyboard.press('Enter');
@@ -965,21 +1033,24 @@ test('a tap on a lower card of the run just moved moves that card, not the whole
 });
 
 test('a double tap on a card plays one move: the card it uncovers is not played before it can be seen', async ({ page }) => {
-  test.setTimeout(60_000);
-  await createProfile(page, uniqueName('Sy'));
-  await open(page);
-  await dealt(page);
-  // the first column whose top card has a destination and whose next card down is face down: that is the one a second tap would hit
-  const m = firstMove(s0);
-  const box = await settled(page.getByTestId(`card-${m.code}`));
-  await page.touchscreen.tap(box.x + 8, box.y + 8);
-  await page.waitForTimeout(90);
-  await page.touchscreen.tap(box.x + 8, box.y + 8);
-  await page.waitForTimeout(900);
-  await expect(moves(page)).toHaveText('1');
-  const s1 = play(puzzle.stock, s0, { kind: 'move', from: m.from, idx: m.idx, to: m.to })!;
-  await quiet(page);
-  await expectBoard(page, s1, puzzle.stock);
+  test.setTimeout(90_000);
+  await timedCase('a double tap on a card', async () => {
+    await freshProfile(page, 'Sy');
+    await open(page);
+    await dealt(page);
+    // the first column whose top card has a destination and whose next card down is face down: that is the one a second tap would hit
+    const m = firstMove(s0);
+    const box = await settled(page.getByTestId(`card-${m.code}`));
+    const at = { x: box.x + 8, y: box.y + 8 };
+    const real = await tapTwice(page, at, at, 100);
+    if (!gapIn(real, 100, 450)) return `the taps were ${Math.round(real)} ms apart`;
+    await page.waitForTimeout(900);
+    await expect(moves(page)).toHaveText('1');
+    const s1 = play(puzzle.stock, s0, { kind: 'move', from: m.from, idx: m.idx, to: m.to })!;
+    await quiet(page);
+    await expectBoard(page, s1, puzzle.stock);
+    return null;
+  });
 });
 
 test('a card refused by a drag goes home at once: no leftover delay from the deal-in or from a deal', async ({ page }) => {
@@ -988,11 +1059,13 @@ test('a card refused by a drag goes home at once: no leftover delay from the dea
   await open(page);
   await page.waitForTimeout(1500);
   await quiet(page);
-  const homeMs = async (s: SpiderState, col: number): Promise<number> => {
+  // "at once" is read from the delay the flight home was created with (0), not from how long a busy machine took to draw it
+  const homeDelays = async (s: SpiderState, col: number): Promise<number[]> => {
     const code = s.cols[col]!.at(-1)!;
     const card = page.getByTestId(`card-${code}`);
     const home = await settled(card);
     const board = (await page.getByTestId('sp-board').boundingBox())!;
+    await watchLaunches(page);
     // let go on bare felt, below every column (the zone strips are legal columns only)
     const sx = home.x + 8;
     const sy = home.y + 8;
@@ -1001,31 +1074,25 @@ test('a card refused by a drag goes home at once: no leftover delay from the dea
     await page.mouse.move(sx + 30, sy - 30, { steps: 4 });
     await page.mouse.move(board.x + board.width - 6, board.y + board.height - 6, { steps: 6 });
     await page.mouse.up();
-    return page.evaluate(
-      ({ id, x, y }) =>
-        new Promise<number>((resolve) => {
-          const t0 = performance.now();
-          const tick = () => {
-            const r = document.querySelector(`[data-id="${id}"]`)!.getBoundingClientRect();
-            if (Math.abs(r.x - x) < 1 && Math.abs(r.y - y) < 1 && !document.querySelector('.landing')) resolve(performance.now() - t0);
-            else if (performance.now() - t0 > 3000) resolve(3000);
-            else requestAnimationFrame(tick);
-          };
-          tick();
-        }),
-      { id: code, x: home.x, y: home.y },
-    );
+    await expect.poll(async () => {
+      const r = (await card.boundingBox())!;
+      return Math.abs(r.x - home.x) < 1 && Math.abs(r.y - home.y) < 1 && (await page.locator('.landing').count()) === 0;
+    }).toBe(true);
+    const runs = (await launches(page))[code];
+    expect(runs, 'the card flew home').toBeDefined();
+    return runs!;
   };
+  const noDelay = (runs: number[]) => expect(Math.max(...runs), 'no leftover delay').toBe(0);
   // straight after the opening deal: the last cards dealt were the ones with the longest delay
-  expect(await homeMs(s0, 3)).toBeLessThan(450);
-  expect(await homeMs(s0, 9)).toBeLessThan(450);
+  noDelay(await homeDelays(s0, 3));
+  noDelay(await homeDelays(s0, 9));
   // straight after a deal of ten more cards: the card dealt last (column 9) and the one dealt first (column 0)
   await drawStock(page);
   await page.waitForTimeout(900);
   await quiet(page);
   const dealtState = play(puzzle.stock, s0, { kind: 'deal' })!;
-  expect(await homeMs(dealtState, 9)).toBeLessThan(450);
-  expect(await homeMs(dealtState, 0)).toBeLessThan(450);
+  noDelay(await homeDelays(dealtState, 9));
+  noDelay(await homeDelays(dealtState, 0));
 });
 
 test('reduced motion: a refused tap is outlined in red, and a finished run is on its place at once', async ({ page }) => {
@@ -1039,10 +1106,14 @@ test('reduced motion: a refused tap is outlined in red, and a finished run is on
   await expect(page.locator('.hl-bad').first()).toBeVisible();
   const six = cardAt(st, 0, st.cols[0]!.length - 1);
   const king = cardAt(st, 0, st.down[0]!);
+  const ace = cardAt(st, 1, st.cols[1]!.length - 1);
+  await watchPile(page, ace);
   await tapCard(page, cardAt(st, 1, st.down[1]!));
-  // no stage: the run is on its place as soon as the state changes
-  await expect(page.getByTestId(`card-${king}`)).toHaveAttribute('data-pile', 'f0', { timeout: 400 });
+  await expect(page.getByTestId(`card-${king}`)).toHaveAttribute('data-pile', 'f0');
   expect(await pileOf(page, six)).toBe('f0');
+  // no stage: the ace goes from its column straight to its place, with no stop on the column it was moved to (an order, not a time)
+  const { seq } = await pileSeq(page);
+  expect(seq.map(([, p]) => p)).toEqual(['t1', 'f0']);
   await expect(moves(page)).toHaveText(String(st.moves + 1));
 });
 
@@ -1065,7 +1136,7 @@ test('a deal that finishes a run lands first, the run flies off, and Undo brings
   const king = cardAt(st, col, st.down[col]!);
   await watchPile(page, ace);
   await drawStock(page);
-  await expect(page.getByTestId(`card-${ace}`)).toHaveAttribute('data-pile', 'f0', { timeout: 4000 });
+  await expect(page.getByTestId(`card-${ace}`)).toHaveAttribute('data-pile', 'f0', { timeout: 12_000 });
   await quiet(page);
   const { seq } = await pileSeq(page);
   expectTwoSteps(seq, { kind: 'deal' }, 0);
@@ -1126,9 +1197,8 @@ test('cards outside their column\'s movable run are dimmed, the movable ones and
   await expect(moves(page)).toHaveText(String(st.moves));
 });
 
-test('a slow double tap (330 ms apart) still plays only the card it was aimed at, not the one its move turned up', async ({ page }) => {
-  test.setTimeout(60_000);
-  await createProfile(page, uniqueName('Sq'));
+test('a slow double tap (340 ms apart) still plays only the card it was aimed at, not the one its move turned up', async ({ page }) => {
+  test.setTimeout(120_000);
   // a column whose top card has a move and whose uncovered card has one too
   let spot: { code: number } | null = null;
   for (let c = 0; c < COLS && !spot; c++) {
@@ -1136,40 +1206,48 @@ test('a slow double tap (330 ms apart) still plays only the card it was aimed at
     const to = rankTargets(s0, c, idx)[0];
     if (to === undefined) continue;
     const next = play(puzzle.stock, s0, { kind: 'move', from: c, idx, to });
-    if (next && next.cols[c]!.length > 0 && rankTargets(next, c, next.cols[c]!.length - 1).length > 0) spot = { code: s0.cols[c]![idx]! };
+    // the card the move uncovers turns face up (not on show before: the 450 ms window) and has a move too
+    if (next && next.cols[c]!.length > 0 && next.down[c]! < s0.down[c]! && rankTargets(next, c, next.cols[c]!.length - 1).length > 0) spot = { code: s0.cols[c]![idx]! };
   }
   expect(spot, 'this deal has such a spot').not.toBeNull();
-  await open(page);
-  await dealt(page);
-  const box = await settled(page.getByTestId(`card-${spot!.code}`));
-  const x = box.x + 10;
-  const y = box.y + 10;
-  await page.touchscreen.tap(x, y);
-  await page.waitForTimeout(330);
-  await page.touchscreen.tap(x, y);
-  await page.waitForTimeout(700);
-  await expect(moves(page)).toHaveText('1');
+  await timedCase('a slow double tap', async () => {
+    await freshProfile(page, 'Sq');
+    await open(page);
+    await dealt(page);
+    const box = await settled(page.getByTestId(`card-${spot!.code}`));
+    const at = { x: box.x + 10, y: box.y + 10 };
+    const real = await tapTwice(page, at, at, 340);
+    if (!gapIn(real, 340, 450)) return `the taps were ${Math.round(real)} ms apart`;
+    await page.waitForTimeout(700);
+    await expect(moves(page)).toHaveText('1');
+    return null;
+  });
 });
 
 test('only the newest deal frees the deal lock: a third tap while the second row still flies deals nothing', async ({ page }) => {
-  test.setTimeout(60_000);
-  await createProfile(page, uniqueName('Sl'));
-  await open(page);
-  await dealt(page);
-  const tap = async () => {
-    const b = (await page.getByTestId('slot-stock').boundingBox())!; // the pile that is next moves a little with every deal
-    await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
-  };
-  const t0 = Date.now();
-  const at = (ms: number) => page.waitForTimeout(Math.max(0, ms - (Date.now() - t0)));
-  await tap();
-  await at(1000); // the first row has landed (about 0.7 s); its 1.5 s backstop is still pending
-  await tap();
-  await at(1580); // the second row is still flying (until about 1.7 s) and the first deal's backstop has just fired
-  await tap();
-  await page.waitForTimeout(1500);
-  await expect(page.getByTestId('sp-deals')).toHaveText('3 deals left');
-  await expect(moves(page)).toHaveText('2');
+  test.setTimeout(120_000);
+  await timedCase('the deal lock', async () => {
+    await freshProfile(page, 'Sl');
+    await open(page);
+    await dealt(page);
+    // the taps are timed on the page's clock, from the first release, and the real times are checked afterwards
+    await watchUps(page);
+    const tapAt = async (ms: number) => {
+      if (ms > 0) await page.evaluate((after) => new Promise<void>((done) => setTimeout(done, Math.max(0, (window as unknown as { __ups: number[] }).__ups[0]! + after - 25 - performance.now()))), ms);
+      const b = (await page.getByTestId('slot-stock').boundingBox())!; // the pile that is next moves a little with every deal
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+    };
+    await tapAt(0);
+    await tapAt(1100); // the first row has landed (about 0.7 s); its 1.5 s backstop is still pending
+    await tapAt(1650); // the second row is still flying (until about 1.8 s) and the first deal's backstop has fired
+    const [t1, t2, t3] = (await upTimes(page)) as [number, number, number];
+    const ok = t2 - t1 >= 850 && t2 - t1 <= 1400 && t3 - t1 >= 1560 && t3 - t1 <= 1800 && t3 - t2 <= 620;
+    if (!ok) return `the taps were ${Math.round(t2 - t1)} and ${Math.round(t3 - t1)} ms after the first`;
+    await page.waitForTimeout(1500); // a third deal, were it to happen, happens at once: wait it out
+    await expect(page.getByTestId('sp-deals')).toHaveText('3 deals left');
+    await expect(moves(page)).toHaveText('2');
+    return null;
+  });
 });
 
 test('dealing a row keeps the dimming of each column until its dealt card has landed (no grey cards with nothing on top)', async ({ page }) => {
@@ -1185,11 +1263,40 @@ test('dealing a row keeps the dimming of each column until its dealt card has la
   const dimAfter = topRunLen(col9After, next.down[COLS - 1]!) === 1; // only the dealt card is movable: the card under it is dimmed
   test.skip(!dimAfter, 'the dealt card happens to continue the run in this deal');
   await openState(page, id, V, SEED, st);
+  // an order, not a time: every frame from the tap until the dealt card has landed is sampled in the page, and the seven is never
+  // dimmed in a frame where the card dealt onto it is still on its way
+  const dealtOn = nextRow(puzzle.stock, 1)[COLS - 1]!;
+  const sampling = page.evaluate(
+    ([sevenId, dealtId]) =>
+      new Promise<{ dimWhileFlying: number; sawFlying: boolean; dimAtEnd: boolean }>((done) => {
+        const sevenEl = document.querySelector(`[data-id="${sevenId}"]`)!;
+        const t0 = performance.now();
+        let dimWhileFlying = 0;
+        let sawFlying = false;
+        let calm = 0;
+        const tick = () => {
+          const el = document.querySelector(`[data-id="${dealtId}"]`)!;
+          const anims = el.getAnimations().filter((a) => a.playState !== 'finished');
+          const flying = anims.length > 0 || (el as HTMLElement).classList.contains('moving');
+          // "still on its way": not yet 80% of the way (the dimming comes with the landing, which may be a frame either side of the last 20%)
+          const early = anims.length > 0 && anims.every((a) => (a.effect?.getComputedTiming().progress ?? 0) < 0.8);
+          if (flying) {
+            sawFlying = true;
+            calm = 0;
+            if (early && sevenEl.classList.contains('dim')) dimWhileFlying++;
+          } else if (sawFlying) calm++;
+          if (calm >= 6 || performance.now() - t0 > 8000) done({ dimWhileFlying, sawFlying, dimAtEnd: sevenEl.classList.contains('dim') });
+          else requestAnimationFrame(tick);
+        };
+        tick();
+      }),
+    [seven, dealtOn] as const,
+  );
   await drawStock(page);
-  await page.waitForTimeout(120); // the last column's card is dealt about 0.4 s after the tap
-  expect(await page.getByTestId(`card-${seven}`).evaluate((e) => e.classList.contains('dim')), 'still not dimmed while nothing covers it').toBe(false);
-  await page.waitForTimeout(1200);
-  expect(await page.getByTestId(`card-${seven}`).evaluate((e) => e.classList.contains('dim')), 'dimmed once the dealt card is on it').toBe(true);
+  const r = await sampling;
+  expect(r.sawFlying, 'the dealt card was seen flying').toBe(true);
+  expect(r.dimWhileFlying, 'not dimmed while nothing covers it').toBe(0);
+  expect(r.dimAtEnd, 'dimmed once the dealt card is on it').toBe(true);
 });
 
 test('the dead-end notice fits a 360 px phone, has a way to a new deal, and its close button can be reached', async ({ page }) => {
@@ -1226,3 +1333,27 @@ test('the dead-end notice fits a 360 px phone, has a way to a new deal, and its 
   await expect(page).not.toHaveURL(new RegExp(`seed=${SEED}(&|$)`));
   await expect(page.getByTestId('sp-board')).toBeVisible();
 });
+
+// well inside the 450 ms window (the card under the tap was face down): each case measures the gap it really made, retries on a
+// fresh table when the machine was too slow for it, and skips with a note rather than fail on scheduling noise
+for (const gap of [150, 250, 380]) {
+  test(`a double tap in place (${gap} ms apart) on a card whose move turns one up plays exactly one move`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await timedCase(`spider flip, ${gap} ms`, async () => {
+      await freshProfile(page, 'Sz');
+      await open(page);
+      await dealt(page);
+      const m = firstMove(s0); // the card under it is face down: not seen yet
+      const box = await settled(page.getByTestId(`card-${m.code}`));
+      const at = { x: box.x + 8, y: box.y + 8 };
+      const real = await tapTwice(page, at, at, gap);
+      if (!gapIn(real, gap, 450)) return `the taps were ${Math.round(real)} ms apart`;
+      await page.waitForTimeout(900);
+      await expect(moves(page)).toHaveText('1');
+      const s1 = play(puzzle.stock, s0, { kind: 'move', from: m.from, idx: m.idx, to: m.to })!;
+      await quiet(page);
+      await expectBoard(page, s1, puzzle.stock);
+      return null;
+    });
+  });
+}

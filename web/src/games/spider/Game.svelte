@@ -27,9 +27,10 @@
   import { toast } from '../../lib/toast.svelte';
   import { ui } from '../../lib/ui.svelte';
   import { createHintClient } from './hintClient';
-  import { cardViews, dropZones, geometry, slotOfChunk, slotViews, stockPlace } from './layout';
+  import { cardViews, columnYs, dropZones, geometry, slotOfChunk, slotViews, stockPlace } from './layout';
   import { ARRIVE_MS, DEAL_STEP, dealDelays, interimBoard, introDelays, landMs, runDelays, uncovered } from './motion';
-  import { doubleTapMs } from './taps';
+  import { tapGuarded, tapSpot } from '../../lib/cards/tapGuard';
+  import type { TapAt, TapSpot } from '../../lib/cards/tapGuard';
 
   let { puzzle, state: gs, update, ctx }: GameProps<SpiderPuzzle, SpiderState> = $props();
 
@@ -294,8 +295,19 @@
   // ---- one action, with its sounds and its two steps ----------------------------------------------------
   type How = 'move' | 'deal' | 'undo' | 'restart';
 
-  /** The column the last move took cards from, when, and for how long a second tap there is the tail of a double tap on what it uncovered. */
-  let taken: { col: number; at: number; ms: number } | null = null;
+  /** Where the last pointer tap that played a move landed, when, and for how long a second tap in that place is the tail of a double tap on what it uncovered. */
+  let taken: TapSpot | null = null;
+  /** Where the pointer tap being handled right now landed (undefined for a key press): commit() files it as `taken` once the move is made. */
+  let tapAt: TapAt | undefined;
+
+  /** The face-up fan step (px) between the tapped card and the card above it in `s`: what the guard's radius is measured against. */
+  function fanStep(s: SpiderState, col: number, idx: number): number | undefined {
+    if (!geo) return undefined;
+    const down = s.down[col]!;
+    if (idx <= down) return undefined; // the card above is face down (it turns up with the move): the plain radius
+    const ys = columnYs(geo, s.cols[col]!, down);
+    return ys[idx]! - ys[idx - 1]!;
+  }
 
   /** Every state change goes through here: the table animates whatever changed, we add the sound, the feel and the steps. */
   function commit(base: SpiderState, made: SpiderState, how: How, action?: Action): SpiderState {
@@ -308,7 +320,7 @@
     cycle = null; // a move that is not a repeat tap on its own card ends the cycle; tapCard arms it again after this returns
     if ((how === 'move' || how === 'deal') && action) {
       const info = describeMove(puzzle.stock, base, action);
-      if (action.kind === 'move') taken = { col: action.from, at: performance.now(), ms: doubleTapMs(!!info?.flips.includes(action.from)) };
+      if (action.kind === 'move' && tapAt) taken = tapSpot(tapAt, performance.now(), !!info?.flips.includes(action.from), fanStep(base, action.from, action.idx));
       else taken = null;
       if (info?.completes) {
         if (reduced()) instant(base, next, action);
@@ -466,11 +478,15 @@
       return landed(r, dest, cy.n);
     }
     cycle = null;
-    // a second tap of a double tap lands on the card the first one uncovered: it is not a request to play that card
-    if (taken && taken.col === col && performance.now() - taken.at < taken.ms) return null;
     if (idx < gs.down[col]!) return null; // a face-down card is not for touching
+    // a dimmed card is refused first (shake, sound), so the guard below never swallows that tap in silence
     if (!isMovable(cards, gs.down[col]!, idx)) {
       reject([cards[idx]!]);
+      return null;
+    }
+    // a second tap of a double tap lands in the same place, on the card the first one uncovered: it is not a request to play that card
+    if (tapGuarded(taken, tapAt, performance.now())) {
+      ctx.haptic('tap');
       return null;
     }
     let dests = rankTargets(gs, col, idx);
@@ -610,13 +626,20 @@
   }
   /** Shift-click selects a run (the pointer's modifier is not part of the table's tap callback). */
   let shiftDown = false;
-  function ontap(id: number): void {
+  function ontap(id: number, at?: TapAt): void {
     if (locked) return;
     const w = where.get(id);
     if (w) {
       cursor = null;
       if (shiftDown) selectRun(w.col, w.idx);
-      else tapCard(w.col, w.idx);
+      else {
+        tapAt = at;
+        try {
+          tapCard(w.col, w.idx);
+        } finally {
+          tapAt = undefined;
+        }
+      }
       return;
     }
     const v = byId.get(id);
@@ -962,6 +985,8 @@
     align-items: center;
     gap: 6px;
     padding: 4px 6px 4px 14px;
+    /* max-content: with left 50% and translateX(-50%) the shrink-to-fit width stops at half the felt, which wrapped it needlessly */
+    width: max-content;
     max-width: calc(100% - 12px);
     border-radius: 999px;
     border: 1px solid var(--border);
@@ -980,7 +1005,8 @@
     font-size: 0.92rem;
   }
   /* a narrow phone: the label and the close button share the first row, the three actions the second (nothing leaves the pill) */
-  @media (max-width: 560px) {
+  /* (one row needs a felt of about 525 px: a phone on its side loses its rail's width, a 568 px one is down to 500) */
+  @media (max-width: 540px), (orientation: landscape) and (max-height: 480px) and (min-aspect-ratio: 3/2) and (max-width: 600px) {
     .stuck {
       width: calc(100% - 12px);
       padding: 6px 6px 6px 14px;
@@ -1010,6 +1036,13 @@
     padding: 0;
     min-width: 40px;
     border-radius: 999px;
+  }
+  /* a 320 px phone: three labels share one row, and "New deal" nearly touched its button's edge, so the icon sits closer and the word a step smaller */
+  @media (max-width: 340px) {
+    .stuck .btn:not(.close) {
+      gap: 4px;
+      font-size: 0.8rem;
+    }
   }
   .blurb {
     margin: 0 0 12px;

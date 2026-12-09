@@ -30,21 +30,19 @@ export function flippedCards(prevDown: readonly number[], nextDown: readonly num
 /** Is a tap at `now` on a card that turned up at `since` (undefined: never) to be ignored? */
 export const tooFresh = (since: number | undefined, now: number): boolean => since !== undefined && now - since < FRESH_FACE_MS;
 
-/** After a tap played a card from a pile, another tap on that same pile this soon is the second tap of a double tap, aimed at the card the first one played. */
-export const DOUBLE_TAP_MS = 300;
-
-/** Where the last played tap took its card from ('t3', 'waste') and when. */
-export interface TakenFrom {
-  pile: string;
-  at: number;
-}
+/** How many cards of the waste the player sees: the whole fan in Draw 3 (up to three), one card in Draw 1. */
+export const wasteShown = (draw: number, wasteLen: number): number => Math.min(draw === 3 ? 3 : 1, wasteLen);
 
 /**
- * Is a tap on `pile` at `now` the tail of a double tap on the card just played from it? The card under it (a column card that
- * was already face up, the next waste card) would otherwise be played too. Spider's rule, shared: it is about the PILE, not
- * the card, so a second tap that lands on a card the first move uncovered is ignored whatever that card is.
+ * Was the card under the top waste card hidden before the move that plays the top one? Draw 1 (a squared pile) and a Draw 3
+ * fan that shows a single card hide it; a fan of two or three cards already shows it, so the short guard window will do.
  */
-export const doubleTapTail = (taken: TakenFrom | null, pile: string, now: number): boolean => taken !== null && taken.pile === pile && now - taken.at < DOUBLE_TAP_MS;
+export const wasteNextUnseen = (draw: number, wasteLen: number): boolean => wasteShown(draw, wasteLen) <= 1;
+
+/** A draw lands its cards one after another, this many ms apart: the top card of a Draw 3 flips after at most 2 steps. */
+export const DRAW_STEP_MS = 28;
+
+/* The guard against the second tap of a double tap is by place, and shared with Spider: see lib/cards/tapGuard.ts. */
 
 /** How long after a stock draw a tap that would RECYCLE the waste is held back: it is the second tap of a double tap meant as one draw. */
 export const RECYCLE_GUARD_MS = 350;

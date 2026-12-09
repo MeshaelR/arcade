@@ -681,9 +681,11 @@
     padding: 0 10px;
     white-space: nowrap;
   }
+  /* the clock and the info button always end the row, with or without a bar to push them (a daily has none) */
   .shell.table .time {
     order: 6;
     white-space: nowrap;
+    margin-left: auto;
   }
   .shell.table .top :global([data-testid='shell-info']) {
     order: 7;
@@ -746,13 +748,8 @@
       margin: 0;
       min-height: 34px;
     }
-    /* the clock and the info button always end the row, with or without a bar to push them (a daily has none) */
     .shell.table .time {
-      margin-left: auto;
       padding: 0 4px;
-    }
-    .shell.table[data-mode='sandbox'] .top :global([data-testid='shell-info']) {
-      margin-left: auto;
     }
   }
   .stage {
