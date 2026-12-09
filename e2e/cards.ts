@@ -10,6 +10,8 @@ import logic from '../games/klondike/index';
 import { K, mvA, mvB, mvKind, mvN, options, sourceCard, suitOf } from '../games/klondike/rules';
 import type { Dest, KState, Source } from '../games/klondike/rules';
 import { solve } from '../games/klondike/solver';
+import { GEN_VERSION, spiderDeal } from './spiderdeal';
+import type { SpiderState } from '../games/spider/rules';
 
 // Deal 353 of the Draw 1 list has one of the shortest known solutions (118 moves).
 export const SEED = 10160;
@@ -152,4 +154,22 @@ export async function putKlondikeSave(page: Page, player: string, variant: strin
   });
   expect(put.status()).toBe(200);
   return key;
+}
+
+/** Put a saved Spider state on the server for the signed-in profile, so the next page.goto opens it. */
+export async function putSpiderSave(page: Page, player: string, variant: string, seed: number, state: SpiderState, elapsedMs = 5000) {
+  const key = `spider:random:${variant}:${seed}`;
+  const put = await page.request.put(`/api/progress/${encodeURIComponent(key)}`, {
+    data: { player, updatedAt: new Date().toISOString(), payload: { state, elapsedMs, done: false, genVersion: GEN_VERSION, variant, seed } },
+  });
+  expect(put.status()).toBe(200);
+  return key;
+}
+
+/** The puzzle a Spider seed and variant deal (the same one the page shows). */
+export const spiderPuzzle = (variant: string, seed: number) => spiderDeal(seed, variant);
+
+/** Every animation of the page has ended (a move's glide, a run's flight, a flip). */
+export async function quiet(page: Page) {
+  await page.waitForFunction(() => document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).length === 0, undefined, { timeout: 8000 });
 }

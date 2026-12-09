@@ -3,8 +3,8 @@ import { createProfile, uniqueName } from './helpers';
 
 // A phone turned on its side (iOS ignores the manifest's orientation lock, and so does a browser tab): the boards would
 // shrink to a dot matrix. The shell asks for the phone to be turned back instead. Runs in the 844x390 project only.
-// Card tables (meta.layout 'table': Klondike, and Spider once it is ported) play on their side: see cards-landscape.spec.ts.
-const GAMES = ['guess', 'wordsearch', 'alchemy', 'crossword', 'sudoku', 'mystery', 'spider'];
+// Card tables (meta.layout 'table': Klondike and Spider) play on their side: see cards-landscape.spec.ts.
+const GAMES = ['guess', 'wordsearch', 'alchemy', 'crossword', 'sudoku', 'mystery'];
 
 test('landscape phone: every phone-layout game asks for the phone to be turned upright, and plays on once it is', async ({ page }) => {
   await createProfile(page, uniqueName('Lnd'));

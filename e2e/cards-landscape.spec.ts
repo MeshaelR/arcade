@@ -3,6 +3,8 @@ import type { Page } from '@playwright/test';
 import logic from '../games/klondike/index';
 import { SEED, putKlondikeSave, solutionFor, sourceOfMove, tapCard } from './cards';
 import { createProfile, uniqueName } from './helpers';
+import { COLS, initialState, rankTargets } from '../games/spider/rules';
+import { spiderPuzzle } from './cards';
 import { sourceCard } from '../games/klondike/rules';
 
 /**
@@ -16,6 +18,8 @@ interface TableCase {
   open(page: Page): Promise<void>;
   board: string;
   faceUp: string;
+  /** Narrowest face-up card, in px. */
+  minCard: number;
   /** One tap that must change the table. */
   tap(page: Page): Promise<void>;
 }
@@ -25,6 +29,7 @@ const TABLES: TableCase[] = [
     id: 'klondike',
     board: 'kl-board',
     faceUp: '[data-pile^="t"][data-up="1"]',
+    minCard: 40,
     async open(page) {
       await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
       await expect(page.getByTestId('kl-board')).toBeVisible();
@@ -40,6 +45,27 @@ const TABLES: TableCase[] = [
       await expect(page.getByTestId(`card-${code}`)).toHaveAttribute('data-pile', /^f\d$/);
     },
   },
+  {
+    id: 'spider',
+    board: 'sp-board',
+    faceUp: '[data-pile^="t"][data-up="1"]',
+    minCard: 44,
+    async open(page) {
+      await page.goto('/play/spider?seed=48213&v=s1');
+      await expect(page.getByTestId('sp-board')).toBeVisible();
+      await page.waitForTimeout(1500);
+    },
+    async tap(page) {
+      const s = initialState(spiderPuzzle('s1', 48213).cols);
+      let c = 0;
+      while (c < COLS && !rankTargets(s, c, s.cols[c]!.length - 1).length) c++;
+      const code = s.cols[c]!.at(-1)!;
+      const to = rankTargets(s, c, s.cols[c]!.length - 1)[0]!;
+      await tapCard(page, code);
+      await expect(page.getByTestId('sp-moves')).toHaveText('1');
+      await expect(page.getByTestId(`card-${code}`)).toHaveAttribute('data-pile', `t${to}`);
+    },
+  },
 ];
 
 for (const t of TABLES) {
@@ -50,7 +76,7 @@ for (const t of TABLES) {
       await expect(page.getByTestId('turn-upright')).toHaveCount(0);
       await expect(page.getByTestId(t.board)).toBeVisible();
       const card = (await page.locator(t.faceUp).first().boundingBox())!;
-      expect(card.width).toBeGreaterThanOrEqual(40);
+      expect(card.width).toBeGreaterThanOrEqual(t.minCard);
       // one row, at most 48 px, holding the title, the random-puzzle bar and the clock
       const top = (await page.getByTestId('shell-top').boundingBox())!;
       expect(top.height).toBeLessThanOrEqual(48);

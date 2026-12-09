@@ -2,6 +2,8 @@ import { expect, test } from './fixtures';
 import type { Page } from '@playwright/test';
 import { centreOf, dragTo, putKlondikeSave, seedWithColumnMove } from './cards';
 import { createProfile, uniqueName } from './helpers';
+import { COLS, initialState, rankTargets } from '../games/spider/rules';
+import { spiderPuzzle } from './cards';
 
 /**
  * The card tables in a desktop browser window (project desktop-1280: 1280x800, mouse, no touch). The shell lifts the
@@ -15,6 +17,8 @@ interface TableCase {
   board: string;
   /** Face-up cards that sit in a column. */
   faceUp: string;
+  /** Narrowest face-up card, in px, at 1280x800. */
+  minCard: number;
   /** One real mouse drag (page.mouse down, moves, up) that must change the table. */
   drag(page: Page): Promise<void>;
 }
@@ -24,6 +28,7 @@ const TABLES: TableCase[] = [
     id: 'klondike',
     board: 'kl-board',
     faceUp: '[data-pile^="t"][data-up="1"]',
+    minCard: 80,
     async open(page) {
       const { seed } = seedWithColumnMove();
       await page.goto(`/play/klondike?seed=${seed}&v=draw1`);
@@ -40,6 +45,28 @@ const TABLES: TableCase[] = [
       void seed;
     },
   },
+  {
+    id: 'spider',
+    board: 'sp-board',
+    faceUp: '[data-pile^="t"][data-up="1"]',
+    minCard: 70,
+    async open(page) {
+      await page.goto('/play/spider?seed=48213&v=s1');
+      await expect(page.getByTestId('sp-board')).toBeVisible();
+      await page.waitForTimeout(1500); // the deal-in
+    },
+    async drag(page) {
+      const s = initialState(spiderPuzzle('s1', 48213).cols);
+      let c = 0;
+      while (c < COLS && !rankTargets(s, c, s.cols[c]!.length - 1).length) c++;
+      const to = rankTargets(s, c, s.cols[c]!.length - 1)[0]!;
+      const code = s.cols[c]!.at(-1)!;
+      const target = await centreOf(page.getByTestId(`card-${s.cols[to]!.at(-1)}`));
+      await dragTo(page, code, target.x, target.y);
+      await expect(page.getByTestId(`card-${code}`)).toHaveAttribute('data-pile', `t${to}`);
+      await expect(page.getByTestId('sp-moves')).toHaveText('1');
+    },
+  },
 ];
 
 for (const t of TABLES) {
@@ -51,7 +78,7 @@ for (const t of TABLES) {
       expect(board.width).toBeGreaterThan(520);
       expect(board.width).toBeGreaterThan(1200);
       const card = (await page.locator(t.faceUp).first().boundingBox())!;
-      expect(card.width).toBeGreaterThanOrEqual(80);
+      expect(card.width).toBeGreaterThanOrEqual(t.minCard);
       const m = await page.evaluate(() => ({
         sw: document.documentElement.scrollWidth,
         sh: document.documentElement.scrollHeight,
