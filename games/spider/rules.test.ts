@@ -10,6 +10,8 @@ const A = 0; // ranks: Ace = 0 .. King = 12; card = suit * 13 + rank
 const c = (suit: number, rank: number) => suit * 13 + rank;
 const blank = (): SpiderState => ({ cols: Array.from({ length: COLS }, () => []), down: new Array<number>(COLS).fill(0), stock: DEALS, found: [], moves: 0, hints: 0, undo: [] });
 const board = (s: SpiderState): Board => ({ cols: s.cols, down: s.down, stock: s.stock, found: s.found });
+/** A finished run of one suit as `found` keeps it: King first, Ace last. */
+const KA = (suit: number) => Array.from({ length: 13 }, (_, i) => c(suit, 12 - i));
 const STOCK = Array.from({ length: 50 }, (_, i) => c(i % 2, i % 13));
 
 describe('runs', () => {
@@ -62,7 +64,7 @@ describe('completed runs', () => {
     const before = JSON.stringify(s);
     const next = play(STOCK, s, { kind: 'move', from: 1, idx: 1, to: 0 })!;
     expect(next).not.toBeNull();
-    expect(next.found).toEqual([0]);
+    expect(next.found).toEqual([KA(0)]);
     expect(next.cols[0]).toEqual([c(1, 3)]);
     expect(next.down[0]).toBe(0); // the card under the run turned face up
     expect(next.cols[1]).toEqual([c(2, 5)]);
@@ -84,8 +86,8 @@ describe('completed runs', () => {
     expect(n.found).toEqual([]);
   });
   it('wins at eight runs', () => {
-    expect(isWon({ cols: [], down: [], stock: 0, found: [0, 0, 0, 0, 0, 0, 0, 0] })).toBe(true);
-    expect(isWon({ cols: [], down: [], stock: 0, found: [0, 0, 0, 0, 0, 0, 0] })).toBe(false);
+    expect(isWon({ cols: [], down: [], stock: 0, found: Array.from({ length: 8 }, () => KA(0)) })).toBe(true);
+    expect(isWon({ cols: [], down: [], stock: 0, found: Array.from({ length: 7 }, () => KA(0)) })).toBe(false);
   });
 });
 
@@ -111,7 +113,7 @@ describe('dealing', () => {
     const stock = Array.from({ length: 50 }, () => c(1, 5));
     stock[0] = c(0, A);
     const n = play(stock, s, { kind: 'deal' })!;
-    expect(n.found).toEqual([0]);
+    expect(n.found).toEqual([KA(0)]);
     expect(n.cols[0]).toEqual([c(2, 4)]);
     expect(n.down[0]).toBe(0);
     const back = undoLast(n)!;
@@ -150,6 +152,7 @@ describe('undo', () => {
     for (const dealSeed of [3, 11, 25]) {
       const { d, trail } = play100(suits, dealSeed, 260);
       const want = cardCounts(trail[0]!, d.stock);
+      expect([...want.values()].every((n) => n === 1) && want.size === 104).toBe(true);
       for (const s of trail) expect(cardCounts(s, d.stock)).toEqual(want);
       let s = trail[trail.length - 1]!;
       for (let i = trail.length - 2; i >= 0 && s.undo.length > 0; i--) {

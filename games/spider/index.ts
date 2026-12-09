@@ -2,7 +2,7 @@ import { rng } from '../core/prng';
 import type { GameLogic, Score, ShareCtx } from '../core/types';
 import { dealFor } from './deal';
 import type { Deal, Suits } from './deal';
-import { COLS, DEALS, UNDO_CAP, cardCounts, initialState as freshState, isWon } from './rules';
+import { COLS, DEALS, RUN, UNDO_CAP, cardCounts, initialState as freshState, isWon, rankOf, suitOf } from './rules';
 import type { SpiderState } from './rules';
 import { meta } from './meta';
 import winnable from './winnable.json';
@@ -35,7 +35,8 @@ const isInt = (x: unknown): x is number => typeof x === 'number' && Number.isInt
 
 const logic: GameLogic<SpiderPuzzle, SpiderState> = {
   ...meta,
-  genVersion: 1,
+  // 2: cards are identity codes (copy * 52 + value) and `found` lists each run's cards, so saves of 1 are void
+  genVersion: 2,
 
   generate(seed, variant) {
     const v = variant in SUITS ? variant : 's2';
@@ -53,23 +54,44 @@ const logic: GameLogic<SpiderPuzzle, SpiderState> = {
     const { cols, down, stock, found, moves, hints, undo } = st;
     if (!Array.isArray(cols) || cols.length !== COLS || !Array.isArray(down) || down.length !== COLS) return false;
     if (!isInt(stock) || stock < 0 || stock > DEALS) return false;
-    if (!Array.isArray(found) || found.length > 8 || !found.every((x) => isInt(x) && x >= 0 && x < p.suits)) return false;
     if (!isInt(moves) || moves < 0 || !isInt(hints) || hints < 0) return false;
     if (!Array.isArray(undo) || undo.length > UNDO_CAP) return false;
+    // every card is one of this puzzle's 104 codes; whether each occurs exactly once is checked below
+    const known = new Set<number>([...p.cols.flat(), ...p.stock]);
+    const isCard = (x: unknown): x is number => isInt(x) && known.has(x);
     for (let c = 0; c < COLS; c++) {
       const col = cols[c];
-      if (!Array.isArray(col) || !col.every((x) => isInt(x) && x >= 0 && x < p.suits * 13)) return false;
+      if (!Array.isArray(col) || !col.every(isCard)) return false;
       const d = down[c];
       if (!isInt(d) || d < 0 || d > Math.max(0, col.length - 1)) return false;
     }
+    // a taken-off run is a genuine K-to-A run of one suit
+    if (!Array.isArray(found) || found.length > 8) return false;
+    for (const run of found) {
+      if (!Array.isArray(run) || run.length !== RUN || !run.every(isCard)) return false;
+      const suit = suitOf(run[0] as number);
+      if (!run.every((x, k) => suitOf(x) === suit && rankOf(x) === RUN - 1 - k)) return false;
+    }
+    let deals = 0;
+    let removed = 0;
     for (const e of undo) {
       if (!Array.isArray(e) || e.length < 1 || e.length > 12 || !e.every(isInt)) return false;
-      if (e[0] === 0 ? e.length !== 6 : e[0] !== 1) return false;
+      const rem = (x: number): boolean => x === -1 || (x >= 0 && x < COLS * 8 && ((x % 8) >> 1) < p.suits);
+      if (e[0] === 0) {
+        const [, from, count, to, flipped, r] = e as number[] as [number, number, number, number, number, number];
+        if (e.length !== 6 || from < 0 || from >= COLS || to < 0 || to >= COLS || from === to) return false;
+        if (count < 1 || count > RUN || (flipped !== 0 && flipped !== 1) || !rem(r)) return false;
+        if (r >= 0) removed++;
+      } else if (e[0] === 1) {
+        deals++;
+        for (let i = 1; i < e.length; i++) if (!rem(e[i] as number) || (e[i] as number) < 0) return false;
+        removed += e.length - 1;
+      } else return false;
     }
-    // the same 104 cards the deal started with, wherever they now are
+    if (deals > DEALS - stock || removed > found.length) return false;
+    // exactly the 104 cards of this puzzle, each once, wherever it now is
     const have = cardCounts(st as SpiderState, p.stock);
-    const want = cardCounts({ cols: p.cols, down: [], stock: DEALS, found: [] }, p.stock);
-    return have.every((n, i) => n === want[i]);
+    return have.size === known.size && [...have.values()].every((n) => n === 1);
   },
 
   isComplete: (_p, s) => isWon(s),
