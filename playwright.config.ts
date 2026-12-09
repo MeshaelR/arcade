@@ -2,6 +2,9 @@ import { defineConfig } from '@playwright/test';
 
 // Port from the environment so several checkouts can run in parallel (PORT=4301 npm run test:e2e).
 const PORT = Number(process.env.PORT ?? 4300);
+// ARCADE_E2E_FONT=Verdana forces that family over the app's font stack in every page (e2e/fixtures.ts). CI's Linux fonts
+// and every phone's own system-ui are wider than Segoe UI, where the layouts were fitted; Verdana is a harsher stand-in.
+// Unset, the suite runs in the machine's own font. Run both: ARCADE_E2E_FONT=Verdana PORT=4333 npm run test:e2e
 const mobile = { isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
 
 export default defineConfig({

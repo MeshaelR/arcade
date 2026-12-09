@@ -499,7 +499,7 @@
   <div class="panel">
     <div class="status" aria-live="polite">
       <span class="count-moves" data-testid="kl-status">
-        {#if nStock + nWaste === 0}<span class="part">Stock empty</span>{:else}<span class="part">Stock {nStock}</span><span class="dot">&nbsp;·&nbsp;</span><span class="part">Waste {nWaste}</span>{/if}<span class="dot">&nbsp;·&nbsp;</span><span class="part"><span data-testid="kl-moves">{gs.moves}</span> {gs.moves === 1 ? 'move' : 'moves'}</span>
+        {#if nStock + nWaste === 0}<span class="part">Stock empty</span>{:else}<span class="part">Stock {nStock}</span><span class="dot">&nbsp;·&nbsp;</span><span class="part">Waste {nWaste}</span>{/if}<span class="dot">&nbsp;·&nbsp;</span><span class="part"><span class="n" data-testid="kl-moves">{gs.moves}</span> {gs.moves === 1 ? 'move' : 'moves'}</span>
       </span>
     </div>
     <div class="bar">
@@ -565,7 +565,7 @@
     background: var(--surface);
     font-weight: 650;
     font-size: 0.95rem;
-    padding: 0 4px;
+    padding: 0 6px;
     white-space: nowrap;
   }
   .act:active:not(:disabled) {
@@ -575,8 +575,10 @@
   .act:disabled {
     opacity: 0.45;
   }
+  /* equal shares while the words fit; a word that needs more keeps its own width and padding (the others give way), so no label
+     ever leaves its button, whatever font the phone brings. min-content is the label with its padding (nothing wraps). */
   .act {
-    min-width: 0;
+    min-width: min-content;
   }
   .act .short {
     display: none;
@@ -593,9 +595,10 @@
       display: inline;
     }
   }
-  /* the smallest phones (up to 359 px): the icon and the word sit a little closer and the type is a step smaller, and the bar gives
-     two px of its gap and four of its side padding to the buttons, so each label keeps 4 px inside its button at 320 px */
-  @media (max-width: 359px) {
+  /* a narrow phone (up to 379 px): four buttons share about 340 px, and a font wider than Segoe UI (every Android and Linux one) needs
+     more than its share, so the icon and the word sit a little closer, the type is a step smaller, and the bar gives two px of its
+     gap and four of its side padding to the buttons */
+  @media (max-width: 379px) {
     .bar {
       gap: 4px;
       padding-left: calc(6px + var(--sal));
@@ -604,6 +607,13 @@
     .act {
       gap: 4px;
       font-size: 0.88rem;
+    }
+  }
+  /* the smallest phones (up to 359 px): a wide font leaves no room for icon and word both. The icons are decoration (aria-hidden),
+     so they go first */
+  @media (max-width: 359px) {
+    .act .ic {
+      display: none;
     }
   }
   .act.fin:not(:disabled) {
@@ -640,6 +650,7 @@
     z-index: 4000;
     min-height: 52px;
     padding: 0 28px;
+    white-space: nowrap; /* a wide font wrapped "Auto-finish" at its hyphen on a 320 px phone */
     border-radius: 999px;
     border: 2px solid rgb(255 255 255 / 0.85);
     background: var(--accent);
@@ -700,6 +711,12 @@
     }
     .status .dot {
       display: none;
+    }
+    /* the rail is 60 px of text: "1234 moves" is wider than that in most fonts, so the count stands on its own line above its word */
+    .status .n {
+      display: block;
+      font-weight: 650;
+      color: var(--text);
     }
     .bar {
       order: 1;

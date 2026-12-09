@@ -16,6 +16,7 @@ Env: `PORT`, `ARCADE_DB` (default `/data/arcade.sqlite`), `ARCADE_DIST`, `ARCADE
 `npm run verify` = `check` (tsc games/server/e2e + svelte-check), `test` (vitest), `test:server` (bun test),
 `build`, `budgets` (initial JS <= 150 KB gz, each game its own lazy chunk, precache <= 3 MB), `test:e2e`
 (Playwright against the real server on `PORT`, default 4300, temp DB; first run: `npx playwright install chromium`).
+Layouts must hold in wider text than the Windows fonts they were fitted in: `ARCADE_E2E_FONT=Verdana PORT=4333 npm run test:e2e` forces that family in every page (e2e/fixtures.ts); CI's Linux fonts are about as wide, so run the suite both ways before pushing layout work.
 The shell specs drive `demo`, a hidden fixture game nobody owns (`/play/demo`), never a real game. `/kit` is an unlinked gallery of the shared components (Keyboard, NumPad, Board, Tile) at phone size.
 
 ## The card games

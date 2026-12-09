@@ -505,7 +505,9 @@ for (const [w, h, rows] of [
   [768, 1024, 1],
   [568, 320, 2], // its rail leaves a 500 px felt: two rows, never three
   [390, 844, 2],
+  [375, 667, 2],
   [360, 640, 2],
+  [344, 640, 2],
   [320, 568, 2],
 ] as const) {
   test(`the "No useful moves left" notice at ${w}x${h} keeps to ${rows === 1 ? 'one row' : 'two rows'}, every part inside the pill`, async ({ page }) => {

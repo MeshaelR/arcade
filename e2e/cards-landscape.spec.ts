@@ -302,17 +302,36 @@ test('the rail status never wraps a line or leaves a separator dangling, in both
       await expect(page.getByTestId(board)).toBeVisible();
       await page.waitForTimeout(900);
       const lines = await page.locator('.panel .status').first().evaluate((st) => {
-        const out: { text: string; h: number; lh: number; over: boolean }[] = [];
+        const rail = st.getBoundingClientRect();
+        const out: { text: string; h: number; lh: number; over: boolean; spill: boolean; lines: number; want: number; stat: boolean }[] = [];
         for (const e of st.querySelectorAll<HTMLElement>('.part, .score')) {
           if (e.classList.contains('sr')) continue;
           const cs = getComputedStyle(e);
-          out.push({ text: (e.textContent ?? '').trim(), h: e.getBoundingClientRect().height, lh: parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.25, over: e.scrollWidth > e.clientWidth + 1 });
+          // lines drawn: the distinct tops of the text's boxes. A count with its word ("1234" over "moves") is a stat of two lines, by design.
+          const tops = new Set<number>();
+          let spill = false;
+          const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+          for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+            if (!(t.textContent ?? '').trim()) continue;
+            const range = document.createRange();
+            range.selectNodeContents(t);
+            for (const r of Array.from(range.getClientRects())) {
+              if (r.width <= 0) continue;
+              tops.add(Math.round(r.top));
+              if (r.left < rail.left - 0.5 || r.right > rail.right + 0.5) spill = true; // drawn outside the rail
+            }
+          }
+          const n = e.querySelector<HTMLElement>('.n');
+          const stat = !!n && getComputedStyle(n).display === 'block';
+          out.push({ text: (e.textContent ?? '').trim(), h: e.getBoundingClientRect().height, lh: parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.25, over: e.scrollWidth > e.clientWidth + 1 || spill, spill, lines: tops.size, want: stat ? 2 : 1, stat });
         }
         return { out, inner: (st as HTMLElement).innerText, over: st.scrollWidth > st.clientWidth + 1 };
       });
       expect(lines.out.length, `${url} at ${w}x${h}`).toBeGreaterThanOrEqual(2);
+      expect(lines.out.filter((l) => l.stat).map((l) => l.text.split(' ')[0]), `${url} at ${w}x${h}: the 4-digit move count is stood on its own line`).toContain('1234');
       for (const l of lines.out) {
-        expect(l.h, `${url} at ${w}x${h}: "${l.text}" is one line`).toBeLessThanOrEqual(l.lh * 1.2);
+        expect(l.lines, `${url} at ${w}x${h}: "${l.text}" is ${l.want === 2 ? 'a count over its word' : 'one line'}`).toBe(l.want);
+        expect(l.h, `${url} at ${w}x${h}: "${l.text}" is ${l.want} line(s) high`).toBeLessThanOrEqual(l.lh * 1.2 * l.want);
         expect(l.over, `${url} at ${w}x${h}: "${l.text}" fits the rail`).toBe(false);
         expect(l.text.endsWith('·') || l.text.startsWith('·')).toBe(false);
       }

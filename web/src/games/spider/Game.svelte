@@ -813,7 +813,7 @@
 
   <div class="panel">
     <div class="status" aria-live="polite">
-      <span class="score" data-testid="sp-status">Score <b data-testid="sp-score">{scoreOf(gs)}</b></span>
+      <span class="score" data-testid="sp-status">Score <b class="n" data-testid="sp-score">{scoreOf(gs)}</b></span>
       <span class="sr">{gs.found.length} of 8 runs complete.</span>
       {#if msg}
         <span class="msg" data-testid="sp-msg">{msg}</span>
@@ -821,7 +821,7 @@
         <span class="msg" data-testid="sp-dead">No useful moves left</span>
       {:else}
         <span class="count-moves">
-          <span class="part"><span data-testid="sp-moves">{gs.moves}</span> {moveWord}</span><span class="dot">&nbsp;·&nbsp;</span><span class="part" data-testid="sp-deals">{gs.stock} {gs.stock === 1 ? 'deal' : 'deals'} left</span>
+          <span class="part"><span class="n" data-testid="sp-moves">{gs.moves}</span> {moveWord}</span><span class="dot">&nbsp;·&nbsp;</span><span class="part" data-testid="sp-deals"><span class="n">{gs.stock}</span> {gs.stock === 1 ? 'deal' : 'deals'}{' '}<span class="rest">left</span></span>
         </span>
       {/if}
     </div>
@@ -898,6 +898,7 @@
   }
   .act {
     flex: 1;
+    min-width: min-content; /* equal shares while the words fit; a longer word keeps its own width, whatever the font */
     min-height: 48px;
     display: inline-flex;
     align-items: center;
@@ -908,7 +909,7 @@
     background: var(--surface);
     font-weight: 650;
     font-size: 0.95rem;
-    padding: 0 4px;
+    padding: 0 6px;
     white-space: nowrap;
   }
   .act:active:not(:disabled) {
@@ -1023,7 +1024,7 @@
     .stuck .btn:not(.close) {
       order: 3;
       flex: 1 1 0;
-      min-width: 0;
+      min-width: min-content; /* equal shares while the words fit; a longer one keeps its own width and padding */
       padding: 0 8px;
     }
   }
@@ -1037,10 +1038,15 @@
     min-width: 40px;
     border-radius: 999px;
   }
-  /* a 320 px phone: three labels share one row, and "New deal" nearly touched its button's edge, so the icon sits closer and the word a step smaller */
+  /* a narrow phone: three labels share one row, and in a font wider than Segoe UI they cannot keep their margins with an icon each.
+     The icons are decoration (aria-hidden), so they go first; the word is a step smaller. */
+  @media (max-width: 390px) {
+    .stuck .btn:not(.close) > [aria-hidden] {
+      display: none;
+    }
+  }
   @media (max-width: 340px) {
     .stuck .btn:not(.close) {
-      gap: 4px;
       font-size: 0.8rem;
     }
   }
@@ -1090,8 +1096,23 @@
       display: block;
     }
     .status .dot,
-    .status .msg {
+    .status .msg,
+    .status .rest {
       display: none;
+    }
+    /* the rail is 60 px of text: each count stands on its own line above its word ("left" stays off: "deals left" is wider than the rail) */
+    .status .n {
+      display: block;
+      font-weight: 650;
+      color: var(--text);
+    }
+    /* the score too: its number above the word */
+    .status .score {
+      display: flex;
+      flex-direction: column;
+    }
+    .status .score .n {
+      order: -1;
     }
     .bar {
       order: 1;

@@ -1016,6 +1016,9 @@ for (const [w, h] of [
   [320, 568],
   [344, 640],
   [360, 640],
+  [375, 667],
+  [390, 844],
+  [412, 915],
   [421, 900],
   [430, 932],
   [440, 956],
@@ -1032,13 +1035,14 @@ for (const [w, h] of [
     await page.setViewportSize({ width: w, height: h });
     await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
     await expect(page.getByTestId('kl-finish')).toBeVisible();
-    // every icon and label keeps 3 px inside its button, and Restart's label 4 px at 320 (the narrowest phone, where it is the tightest)
+    // every icon and label keeps 4 px inside its button on both sides, in whatever font the machine has (ARCADE_E2E_FONT=Verdana is the wide one),
+    // and the buttons stay inside the bar
     const bad = await page.evaluate((vw) =>
       Array.from(document.querySelectorAll('.bar .act')).flatMap((b) => {
         const r = b.getBoundingClientRect();
         const out: string[] = [];
         if (r.height < 44) out.push(`${b.getAttribute('data-testid')} is ${r.height}px high`);
-        const need = vw === 320 && b.getAttribute('data-testid') === 'kl-restart' ? 4 : 3;
+        const need = 4;
         for (const e of Array.from(b.querySelectorAll('.ic, .lb *, .lb'))) {
           const c = e.getBoundingClientRect();
           if (c.width > 0 && (c.left < r.left + need || c.right > r.right - need)) out.push(`${b.getAttribute('data-testid')}: ${e.className || e.tagName} has ${Math.round((Math.min(c.left - r.left, r.right - c.right)) * 10) / 10}px of margin, needs ${need}`);
@@ -1048,5 +1052,10 @@ for (const [w, h] of [
       w,
     );
     expect(bad).toEqual([]);
+    const bar = await page.evaluate(() => {
+      const el = document.querySelector('.bar')!;
+      return { over: el.scrollWidth > el.clientWidth + 0.5, page: document.documentElement.scrollWidth > innerWidth };
+    });
+    expect(bar, 'the bar and the page do not scroll sideways').toEqual({ over: false, page: false });
   });
 }
