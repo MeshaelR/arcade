@@ -39,6 +39,10 @@ export interface CardView {
    * (Spider: part of a column that is not its movable run). Face-down cards may set it for the cursor alone.
    */
   dim?: boolean;
+  /** The default cursor, nothing else: a card that does nothing when pressed (a face-down card of a column, a waste card under the top one). */
+  still?: boolean;
+  /** Stays on its pile when the table celebrates (the kings on the foundations): the result sheet opens over a finished table, not an empty one. */
+  stays?: boolean;
 }
 
 export type SlotKind = 'empty' | 'foundation' | 'stock';

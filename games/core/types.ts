@@ -124,4 +124,6 @@ export interface GameCtx {
   /** Tell the shell a hint was used (state.hints in score() is what counts). */
   hint(): void;
   haptic(kind: HapticKind): void;
+  /** Leave this puzzle for a new random one of the same variant (the shell's own "New random puzzle"). Absent in the sandbox, which has no such thing. */
+  newRandom?(): void;
 }

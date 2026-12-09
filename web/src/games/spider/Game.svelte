@@ -16,10 +16,11 @@
   import { onMount, untrack } from 'svelte';
   import type { GameProps } from '../../../../games/core/types';
   import type { SpiderPuzzle } from '../../../../games/spider/index';
-  import { COLS, DEALS, canDeal, canMove, canProgress, describeMove, hasAnyMove, isMovable, isWon, nextRow, play, rankTargets, restartState, scoreOf, undoLast } from '../../../../games/spider/rules';
+  import { COLS, DEALS, canDeal, canMove, describeMove, isMovable, isWon, nextRow, play, rankTargets, restartState, scoreOf, topRunLen, undoLast } from '../../../../games/spider/rules';
   import type { Action, Board, SpiderState } from '../../../../games/spider/rules';
   import Sheet from '../../components/Sheet.svelte';
   import CardTable from '../../lib/cards/CardTable.svelte';
+  import { shortWindow } from '../../lib/cards/geometry';
   import type { CardView, DropZone, SlotView } from '../../lib/cards/types';
   import { settings } from '../../lib/settings.svelte';
   import { play as sfx, unlockSound } from '../../lib/sound';
@@ -27,7 +28,8 @@
   import { ui } from '../../lib/ui.svelte';
   import { createHintClient } from './hintClient';
   import { cardViews, dropZones, geometry, slotOfChunk, slotViews, stockPlace } from './layout';
-  import { dealDelays, interimBoard, introDelays, landMs, runDelays, uncovered } from './motion';
+  import { ARRIVE_MS, DEAL_STEP, dealDelays, interimBoard, introDelays, landMs, runDelays, uncovered } from './motion';
+  import { doubleTapMs } from './taps';
 
   let { puzzle, state: gs, update, ctx }: GameProps<SpiderPuzzle, SpiderState> = $props();
 
@@ -40,9 +42,11 @@
   let th = $state(0);
   /** Bumped when the table must jump to its places instead of gliding (a state adopted while the deal-in was starting). */
   let epoch = $state(0);
-  const geo = $derived(tw > 0 && th > 0 ? geometry(tw, th) : null);
+  /** The bottom safe-area inset in px, measured by the table: a phone on its side runs the table down to the home indicator. */
+  let inset = $state(0);
+  const geo = $derived(tw > 0 && th > 0 ? geometry(tw, th, inset, shortWindow()) : null);
   /** A new table size (a resize, a turn of the phone) moves everything at once instead of gliding. */
-  const geoKey = $derived(`${tw}x${th}:${epoch}`);
+  const geoKey = $derived(`${tw}x${th}x${inset}:${epoch}`);
   let table = $state<ReturnType<typeof CardTable>>();
   let felt = $state<HTMLDivElement>();
 
@@ -60,6 +64,12 @@
   let warn = $state(false);
   /** A row of ten cards is still flying out of the stock: another deal waits for it. */
   let dealingRow = $state(false);
+  /**
+   * A row being dealt: per column, where the movable run started BEFORE the deal (-1 once that column's dealt card has landed)
+   * and how many cards the column had. The cards under a dealt card keep their old dimming until it arrives.
+   */
+  let dimHold = $state.raw<{ from: number[]; len: number[] } | null>(null);
+  let dimToken = 0;
   /** The Hint search is running (in a worker). */
   let hinting = $state(false);
   /** Cards whose move was refused: outlined red for a moment, so the refusal shows even where nothing may shake. */
@@ -136,12 +146,18 @@
     const hr = hintMove && !selOn ? new Set(gs.cols[hintMove.from]!.slice(hintMove.idx)) : null;
     // the keyboard cursor stays drawn while a run is selected, so the arrows never move blind
     const cc = cur ? gs.cols[cur.col]![cur.idx] : undefined;
+    const held = dimHold;
     return cardViews(shown, puzzle.stock, g).map((c) => {
       let v = c;
       if (intro && c.pile[0] === 't') v = { ...c, x: front.x, y: front.y, up: false, covered: true };
       else if (dealing && c.pile[0] === 't') v = { ...c, covered: true };
       const d = delays.get(c.id);
       if (d !== undefined) v = { ...v, delay: d, ...(runFly && c.pile[0] === 'f' ? { covered: false } : {}) };
+      if (held && c.pile[0] === 't') {
+        // a column keeps the dimming it had until its own dealt card has landed on it: no grey cards with nothing on top
+        const col = Number(c.pile.slice(1));
+        if (held.from[col]! >= 0) v = { ...v, dim: c.idx < held.len[col]! && c.idx < held.from[col]! };
+      }
       if (shown === gs) {
         if (sr?.has(c.id)) v = { ...v, hl: 'src' };
         else if (bad.has(c.id)) v = { ...v, hl: 'bad' };
@@ -245,9 +261,11 @@
       return;
     }
     dead = false;
-    // after the last move's cards have landed, and never inside a tap handler: a search of a few thousand positions at most
-    const t = setTimeout(() => {
-      const live = hasAnyMove(s) ? canProgress(s) : false;
+    // after the last move's cards have landed, and never on the main thread: the search (a few thousand positions at most) runs
+    // in the hint worker, where a long one cannot stutter a drag that is under way
+    const t = setTimeout(async () => {
+      const live = await hints.progress(s);
+      if (live === undefined) return; // overtaken (a restart, a leave): the position it was about is gone
       verdicts.set(s.cols, live === false);
       if (!destroyed && s === gs) dead = live === false;
     }, 700);
@@ -276,10 +294,8 @@
   // ---- one action, with its sounds and its two steps ----------------------------------------------------
   type How = 'move' | 'deal' | 'undo' | 'restart';
 
-  /** The column the last move took cards from, and when: a second tap there a moment later is a double tap on what it uncovered. */
-  let taken: { col: number; at: number } | null = null;
-  /** Long enough to cover a quick double tap, short enough to be gone when the player really means the next card. */
-  const DOUBLE_TAP_MS = 230;
+  /** The column the last move took cards from, when, and for how long a second tap there is the tail of a double tap on what it uncovered. */
+  let taken: { col: number; at: number; ms: number } | null = null;
 
   /** Every state change goes through here: the table animates whatever changed, we add the sound, the feel and the steps. */
   function commit(base: SpiderState, made: SpiderState, how: How, action?: Action): SpiderState {
@@ -291,10 +307,11 @@
     sel = null;
     cycle = null; // a move that is not a repeat tap on its own card ends the cycle; tapCard arms it again after this returns
     if ((how === 'move' || how === 'deal') && action) {
-      if (action.kind === 'move') taken = { col: action.from, at: performance.now() };
       const info = describeMove(puzzle.stock, base, action);
+      if (action.kind === 'move') taken = { col: action.from, at: performance.now(), ms: doubleTapMs(!!info?.flips.includes(action.from)) };
+      else taken = null;
       if (info?.completes) {
-        if (reduced()) instant(next, action);
+        if (reduced()) instant(base, next, action);
         else stepped(base, next, action);
         return next;
       }
@@ -302,7 +319,7 @@
       ctx.haptic('tap');
       if (how === 'deal') {
         for (let c = 0; c < COLS; c++) sfx('deal', c * 45);
-        holdDeal();
+        holdDeal(base);
       } else {
         sfx('place');
         if (info?.flips.length) sfx('flip', 130);
@@ -321,21 +338,35 @@
     return next;
   }
 
+  let freeTimer: ReturnType<typeof setTimeout> | undefined;
   /** The next deal waits until this row has landed (a second tap on the stock would deal ten more cards). */
-  function holdDeal(): void {
+  function holdDeal(base: SpiderState): void {
     dealingRow = true;
+    const mine = ++dimToken;
     const free = (): void => {
+      if (mine !== dimToken) return; // a newer deal holds the lock now
       dealingRow = false;
+      dimHold = null;
     };
-    // the table says when nothing is gliding any more; the timer is the backstop (a row takes about 0.65 s)
-    later(1500, free);
+    // the table says when nothing is gliding any more; the timer is the backstop (a row takes about 0.65 s). Only the NEWEST
+    // deal's backstop may free the lock: an older one firing while a second row flies would let a third be dealt.
+    clearTimeout(freeTimer);
+    freeTimer = setTimeout(free, 1500);
     void table?.settled().then(() => {
       if (!destroyed) later(0, free);
     });
+    if (reduced()) return;
+    // columns keep their old dimming until the card dealt on them has landed
+    dimHold = { from: base.cols.map((col, c) => col.length - topRunLen(col, base.down[c]!)), len: base.cols.map((col) => col.length) };
+    for (let c = 0; c < COLS; c++) {
+      later(c * DEAL_STEP + ARRIVE_MS, () => {
+        if (mine === dimToken && dimHold) dimHold = { from: dimHold.from.map((f, i) => (i === c ? -1 : f)), len: dimHold.len };
+      });
+    }
   }
 
   /** A move or a deal that finishes a run, with reduced motion: the state at once, no intermediate picture. */
-  function instant(next: SpiderState, action: Action): void {
+  function instant(base: SpiderState, next: SpiderState, action: Action): void {
     const win = isWon(next);
     if (win) winPlanned = true;
     delays = new Map();
@@ -348,7 +379,7 @@
       table?.celebrate();
     }
     update(next);
-    if (action.kind === 'deal') holdDeal();
+    if (action.kind === 'deal') holdDeal(base);
   }
 
   /** A move or a deal that finishes a run: land the cards, then fly the run off, then turn the card under it. */
@@ -366,7 +397,7 @@
       if (mid.down.some((d, c) => d !== base.down[c])) sfx('flip', 130);
     }
     update(next);
-    if (action.kind === 'deal') holdDeal();
+    if (action.kind === 'deal') holdDeal(base);
     later(landMs(action), () => {
       const { delays: out, end } = runDelays(next.found.slice(base.found.length), win);
       const flipAt = end - 160;
@@ -436,7 +467,7 @@
     }
     cycle = null;
     // a second tap of a double tap lands on the card the first one uncovered: it is not a request to play that card
-    if (taken && taken.col === col && performance.now() - taken.at < DOUBLE_TAP_MS) return null;
+    if (taken && taken.col === col && performance.now() - taken.at < taken.ms) return null;
     if (idx < gs.down[col]!) return null; // a face-down card is not for touching
     if (!isMovable(cards, gs.down[col]!, idx)) {
       reject([cards[idx]!]);
@@ -600,7 +631,7 @@
   function capture(e: PointerEvent): void {
     shiftDown = e.shiftKey && e.button === 0;
     if (e.button !== 2 || locked || !felt) return;
-    const r = felt.getBoundingClientRect();
+    const r = (felt.querySelector('.frame') ?? felt).getBoundingClientRect();
     const px = e.clientX - r.left;
     const py = e.clientY - r.top;
     let hit: CardView | null = null;
@@ -694,6 +725,7 @@
       bind:this={table}
       bind:width={tw}
       bind:height={th}
+      bind:inset
       cards={views}
       slots={slotList}
       cw={geo?.cw ?? 0}
@@ -728,28 +760,29 @@
           ></button>
         {/each}
       {/if}
+      {#if geo && stockAt}
+        <!-- the stock as a real control for keyboards and screen readers; the table's own taps do the work for everyone else -->
+        <button
+          type="button"
+          class="deal"
+          data-testid="sp-deal"
+          aria-label={dealLabel}
+          aria-disabled={locked || gs.stock === 0}
+          style:left="{stockAt.x}px"
+          style:top="{stockAt.y}px"
+          style:width="{geo.cw}px"
+          style:height="{geo.ch}px"
+          onclick={doDeal}
+        ></button>
+      {/if}
     </CardTable>
-    {#if geo && stockAt}
-      <!-- the stock as a real control for keyboards and screen readers; the table's own taps do the work for everyone else -->
-      <button
-        type="button"
-        class="deal"
-        data-testid="sp-deal"
-        aria-label={dealLabel}
-        aria-disabled={locked || gs.stock === 0}
-        style:left="{stockAt.x}px"
-        style:top="{stockAt.y}px"
-        style:width="{geo.cw}px"
-        style:height="{geo.ch}px"
-        onclick={doDeal}
-      ></button>
-    {/if}
     {#if msg}<div class="note" role="status" data-testid="sp-note">{msg}</div>{/if}
     {#if showNotice}
       <div class="stuck" role="alert" data-testid="sp-stuck">
         <span class="what">No useful moves left</span>
         <button type="button" class="btn" onclick={doUndo} disabled={gs.undo.length === 0} data-testid="sp-stuck-undo"><span aria-hidden="true">↶</span> Undo</button>
         <button type="button" class="btn primary" onclick={() => (restartOpen = true)} disabled={atStart} data-testid="sp-stuck-restart"><span aria-hidden="true">⟲</span> Restart</button>
+        {#if ctx.newRandom}<button type="button" class="btn" onclick={() => ctx.newRandom?.()} data-testid="sp-stuck-new"><span aria-hidden="true">🎲</span> New deal</button>{/if}
         <button type="button" class="btn close" aria-label="Dismiss" onclick={() => (dismissedFor = gs.cols)} data-testid="sp-stuck-close"><span aria-hidden="true">✕</span></button>
       </div>
     {/if}
@@ -810,7 +843,7 @@
     display: flex;
     justify-content: space-between;
     gap: 8px;
-    padding: 4px 12px 2px;
+    padding: 4px calc(12px + var(--sar)) 2px calc(12px + var(--sal));
     font-size: 0.78rem;
     color: var(--muted);
     white-space: nowrap;
@@ -838,7 +871,7 @@
   .bar {
     display: flex;
     gap: 8px;
-    padding: 4px 10px calc(8px + var(--sab));
+    padding: 4px calc(10px + var(--sar)) calc(8px + var(--sab)) calc(10px + var(--sal));
   }
   .act {
     flex: 1;
@@ -938,11 +971,35 @@
       0 6px 18px rgb(0 0 0 / 0.4),
       0 0 0 3px rgb(255 255 255 / 0.1);
     animation: rise 0.25s ease-out;
+    flex-wrap: wrap;
+    justify-content: center;
     white-space: nowrap;
   }
   .stuck .what {
     font-weight: 700;
     font-size: 0.92rem;
+  }
+  /* a narrow phone: the label and the close button share the first row, the three actions the second (nothing leaves the pill) */
+  @media (max-width: 560px) {
+    .stuck {
+      width: calc(100% - 12px);
+      padding: 6px 6px 6px 14px;
+      border-radius: 22px;
+    }
+    .stuck .what {
+      order: 1;
+      flex: 1 1 calc(100% - 52px);
+      white-space: normal;
+    }
+    .stuck .btn.close {
+      order: 2;
+    }
+    .stuck .btn:not(.close) {
+      order: 3;
+      flex: 1 1 0;
+      min-width: 0;
+      padding: 0 8px;
+    }
   }
   .stuck .btn {
     min-height: 40px;
@@ -977,13 +1034,13 @@
     }
     .panel {
       flex: none;
-      width: 68px;
+      width: calc(68px + var(--sar));
       max-width: none;
       margin: 0;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      padding: 4px 4px calc(4px + var(--sab)) 4px;
+      padding: 4px calc(4px + var(--sar)) calc(4px + var(--sab)) 4px;
     }
     .status {
       order: 2;

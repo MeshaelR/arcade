@@ -7,10 +7,11 @@
  *            the seven columns between them using the full height
  * Card size is not a free choice: fitCard picks the largest card for which the tallest realistic column (6 face down and a
  * king-to-ace run of 13) fits with every face-up step still showing its whole index. The steps of a column come from
- * fanSteps, and on a tall table the face-up fan opens up (up to half the card height) while the reference column still fits.
+ * fanSteps (with the engine's openFuStep as its comfortable face-up step: on a tall table the fan opens up, up to half the card height).
  * Everything is anchored to the TOP of the table.
  */
-import { MAX_CW, MIN_CW, cardHeight, fanSteps, fitCard, indexBand } from '../../lib/cards/geometry';
+import { MAX_CW, MIN_CW, cardHeight, fanSteps, fitCard, indexBand, isSideways, openFuStep } from '../../lib/cards/geometry';
+import { faceLayout } from '../../lib/cards/faceLayout';
 import type { CardView, DropZone, SlotView } from '../../lib/cards/types';
 import { COLS, SUITS, cardOf, options, rankOf, sourceCard, suitOf } from '../../../../games/klondike/rules';
 import type { KState, Source } from '../../../../games/klondike/rules';
@@ -46,18 +47,28 @@ export interface Geo {
 /** The reference column the card size is chosen for: 6 face down, then a king-to-ace run. */
 export const REF_DOWN = 6;
 export const REF_UP = 13;
-/** A table shorter than this (and wider than high) is a phone on its side. */
-export const SHORT_TABLE = 480;
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 const rowGapOf = (ch: number): number => clamp(Math.round(ch * 0.08), 6, 14);
 const vGapOf = (ch: number): number => clamp(Math.round(ch * 0.06), 4, 10);
 
-/** The face-up step the fan opens up to: half a card at most, and never so much that the reference column stops fitting. */
-function openStep(cw: number, ch: number, span: number): number {
-  const ref = fanSteps({ ch, cw, nDown: REF_DOWN, nUp: REF_UP, span });
-  const room = span - ch - REF_DOWN * ref.fd;
-  return Math.max(ref.fu, Math.min(Math.round(ch * 0.5), Math.floor(room / (REF_UP - 1))));
+/**
+ * The classic table sizes its card for a reference column whose strips show 85% of the index band: the whole rank and suit
+ * (they sit in the upper 85%), and a card a good 10% bigger for every column that is not the worst one there can be.
+ */
+export const CLASSIC_FU_FRAC = 0.85;
+
+/** The face-up step the fan opens up to on a roomy table: the engine's, for this game's reference column. */
+const openStep = (cw: number, ch: number, span: number): number => openFuStep({ cw, ch, span, refDown: REF_DOWN, refUp: REF_UP });
+
+/**
+ * The sideways step of the three fanned waste cards (Draw 3): enough to show the index of the card under, the 10 being the
+ * widest (rank and suit side by side), but never so much that the third card reaches the foundations two columns on.
+ */
+export function wasteStepX(cw: number, gap: number): number {
+  const needed = Math.ceil(faceLayout(cw, 9).indexBox.w) + 1;
+  const room = Math.floor((cw + 2 * gap - 2) / 2);
+  return Math.max(Math.round(cw * 0.45), Math.min(needed, room));
 }
 
 function classic(w: number, h: number): Geo {
@@ -70,6 +81,7 @@ function classic(w: number, h: number): Geo {
     refDown: REF_DOWN,
     refUp: REF_UP,
     extraH: (ch) => 2 * pad + ch + rowGapOf(ch),
+    fuFrac: CLASSIC_FU_FRAC,
   });
   const ch = cardHeight(cw);
   // big cards on a wide window get roomier gutters
@@ -91,7 +103,7 @@ function classic(w: number, h: number): Geo {
     bottom,
     stock: { x: col[0]!, y: pad },
     waste: { x: col[1]!, y: pad },
-    wasteStep: { x: Math.round(cw * 0.45), y: 0 },
+    wasteStep: { x: wasteStepX(cw, gap), y: 0 },
     found: Array.from({ length: SUITS }, (_, s) => ({ x: col[3 + s]!, y: pad })),
     fuOpen: openStep(cw, ch, bottom - tabY),
   };
@@ -149,8 +161,8 @@ function side(w: number, h: number, inset: number): Geo {
 }
 
 /** The layout for a table of this size: the phone-on-its-side arrangement only for a short, wide table, else classic. */
-export function geometry(w: number, h: number, inset = 0): Geo {
-  return h < SHORT_TABLE && w > h ? side(w, h, Math.max(0, inset)) : classic(w, h);
+export function geometry(w: number, h: number, inset = 0, shortWindow = true): Geo {
+  return isSideways(w, h, shortWindow) ? side(w, h, Math.max(0, inset)) : classic(w, h);
 }
 
 /**
@@ -160,12 +172,11 @@ export function geometry(w: number, h: number, inset = 0): Geo {
  */
 export function steps(g: Geo, nDown: number, nUp: number): { fd: number; fu: number } {
   const span = g.bottom - g.tabY;
-  const base = fanSteps({ ch: g.ch, cw: g.cw, nDown, nUp, span });
+  const base = fanSteps({ ch: g.ch, cw: g.cw, nDown, nUp, span, fuComfort: g.fuOpen });
   let fd = base.fd;
   let fu = base.fu;
   const up = Math.max(0, nUp - 1);
   const down = nUp > 0 ? nDown : Math.max(0, nDown - 1);
-  if (up > 0 && g.fuOpen > fu) fu = Math.max(fu, Math.min(g.fuOpen, Math.floor((span - g.ch - down * fd) / up)));
   if (down * fd + up * fu + g.ch > span) {
     if (up > 0) fu = Math.max(3, Math.min(fu, Math.floor((span - g.ch - down * fd) / up)));
     if (down * fd + up * fu + g.ch > span && down > 0) fd = Math.max(2, Math.min(fd, Math.floor((span - g.ch - up * fu) / down)));
@@ -187,18 +198,18 @@ export function cardViews(s: KState, draw: number, g: Geo): CardView[] {
     const { fd, fu } = steps(g, nd, col.length - nd);
     let y = g.tabY;
     for (let i = 0; i < col.length; i++) {
-      put(col[i]!, { x: g.col[c]!, y, z: 10 + i, up: i >= nd, pile: `t${c}`, idx: i });
+      put(col[i]!, { x: g.col[c]!, y, z: 10 + i, up: i >= nd, pile: `t${c}`, idx: i, ...(i < nd ? { still: true } : {}) });
       y += i < nd ? fd : fu;
     }
   }
   for (let su = 0; su < SUITS; su++) {
-    for (let r = 1; r <= s.found[su]!; r++) put(cardOf(su, r), { x: g.found[su]!.x, y: g.found[su]!.y, z: 100 + su * 20 + r, up: true, pile: `f${su}`, idx: r - 1, covered: r < s.found[su]! });
+    for (let r = 1; r <= s.found[su]!; r++) put(cardOf(su, r), { x: g.found[su]!.x, y: g.found[su]!.y, z: 100 + su * 20 + r, up: true, pile: `f${su}`, idx: r - 1, covered: r < s.found[su]!, ...(r === 13 ? { stays: true } : {}) });
   }
   s.stock.forEach((card, i) => put(card, { x: g.stock.x, y: g.stock.y, z: 10 + i, up: false, pile: 'stock', idx: i, covered: i < s.stock.length - 1 }));
   const n = s.waste.length;
   s.waste.forEach((card, i) => {
     const k = draw === 3 ? Math.max(0, i - (n - 3)) : 0; // 0,1,2 for the last three
-    put(card, { x: g.waste.x + k * g.wasteStep.x, y: g.waste.y + k * g.wasteStep.y, z: 10 + i, up: true, pile: 'waste', idx: i, covered: i < n - (draw === 3 ? 3 : 1) });
+    put(card, { x: g.waste.x + k * g.wasteStep.x, y: g.waste.y + k * g.wasteStep.y, z: 10 + i, up: true, pile: 'waste', idx: i, covered: i < n - (draw === 3 ? 3 : 1), ...(i < n - 1 ? { still: true } : {}) });
   });
   return out;
 }

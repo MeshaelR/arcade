@@ -110,6 +110,7 @@
     done,
     hint: () => haptic('tap'),
     haptic,
+    ...(mode !== 'sandbox' ? { newRandom } : {}),
   });
 
   const subtitle = $derived(mode === 'daily' ? `Daily · ${dayLabel(plan.day!)}` : mode === 'random' ? `Random #${plan.seed}` : 'Sandbox');
@@ -566,6 +567,16 @@
   .title small {
     color: var(--muted);
   }
+  /* a card table runs its felt to the screen edges (app.css), so its header and bars keep to the safe area themselves */
+  .shell.table .hdr {
+    padding-left: calc(6px + var(--sal));
+    padding-right: calc(6px + var(--sar));
+  }
+  .shell.table .sub,
+  .shell.table .sub.result {
+    padding-left: calc(12px + var(--sal));
+    padding-right: calc(12px + var(--sar));
+  }
   /* a table's row keeps its height whatever the result chip takes: the subtitle gives way, it never wraps */
   .shell.table .title small {
     white-space: nowrap;
@@ -623,54 +634,74 @@
    * become ONE row, so the table keeps the height (upright 360x640: 52 px of chrome instead of 106 before the first move).
    * The seed chip (the subtitle says it upright) and Copy link (the info sheet has it) stay out of the row. The same
    * row serves a window up to 600 px wide and a phone turned on its side (same media query as SIDEWAYS above).
-   * Phone games and wider windows keep the header and the bar under it.
+   * Wider windows fold it too (a laptop browser window is only about 600 px tall, and two rows of chrome took 53 px of it):
+   * there the seed chip stays out (the subtitle says it) and Copy link stays in. Phone games keep the header and the bar under it.
    */
+  .shell.table .top {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 52px;
+    min-width: 0;
+    padding: calc(2px + var(--sat-hdr)) calc(6px + var(--sar)) 2px calc(6px + var(--sal));
+    overflow: hidden;
+  }
+  .shell.table .hdr,
+  .shell.table .sub {
+    display: contents;
+  }
+  .shell.table .title {
+    order: 1;
+    flex: 0 1 auto;
+    min-width: 5.5em;
+  }
+  /* the subtitle already says the seed */
+  .shell.table .seed {
+    display: none;
+  }
+  .shell.table select {
+    order: 3;
+    min-height: 36px;
+    max-width: 140px;
+    margin: 0 4px;
+  }
+  .shell.table [data-testid='copy-link'] {
+    order: 4;
+    min-height: 36px;
+    white-space: nowrap;
+  }
+  .shell.table .spacer {
+    display: block;
+    order: 5;
+  }
+  .shell.table .result-chip .chip {
+    order: 3;
+    min-height: 34px;
+    padding: 0 10px;
+    white-space: nowrap;
+  }
+  .shell.table .time {
+    order: 6;
+    white-space: nowrap;
+  }
+  .shell.table .top :global([data-testid='shell-info']) {
+    order: 7;
+  }
   @media (orientation: landscape) and (max-height: 480px) and (min-aspect-ratio: 3/2), (max-width: 600px) {
-    .shell.table .top {
-      flex: none;
-      display: flex;
-      align-items: center;
-      gap: 2px;
-      min-height: 52px;
-      min-width: 0;
-      padding: calc(2px + var(--sat-hdr)) 6px 2px;
-      overflow: hidden;
-    }
-    .shell.table .hdr,
-    .shell.table .sub {
-      display: contents;
-    }
-    .shell.table .title {
-      order: 1;
-      min-width: 5.5em;
-    }
     /* upright and finished there is no room for the variant picker as well as the title, and nothing to pick for */
     .shell.table.finished select {
       display: none;
     }
-    .shell.table .seed,
+    .shell.table .title {
+      flex: 1;
+    }
     .shell.table [data-testid='copy-link'],
     .shell.table .spacer {
       display: none;
     }
     .shell.table select {
-      order: 3;
-      min-height: 36px;
       max-width: 120px;
-      margin: 0 4px;
-    }
-    .shell.table .result-chip .chip {
-      order: 3;
-      min-height: 34px;
-      padding: 0 10px;
-      white-space: nowrap;
-    }
-    .shell.table .time {
-      order: 6;
-      white-space: nowrap;
-    }
-    .shell.table .top :global([data-testid='shell-info']) {
-      order: 7;
     }
   }
   /* on its side the row is 44 px, and the title gives way before anything else does */
@@ -679,7 +710,7 @@
       height: 44px;
       min-height: 0;
       gap: 6px;
-      padding: 0 6px;
+      padding: 0 calc(6px + var(--sar)) 0 calc(6px + var(--sal));
     }
     .shell.table .title {
       flex: 0 1 auto;

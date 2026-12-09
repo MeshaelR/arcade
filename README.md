@@ -18,6 +18,14 @@ Env: `PORT`, `ARCADE_DB` (default `/data/arcade.sqlite`), `ARCADE_DIST`, `ARCADE
 (Playwright against the real server on `PORT`, default 4300, temp DB; first run: `npx playwright install chromium`).
 The shell specs drive `demo`, a hidden fixture game nobody owns (`/play/demo`), never a real game. `/kit` is an unlinked gallery of the shared components (Keyboard, NumPad, Board, Tile) at phone size.
 
+## The card games
+Klondike (Draw 1 and Draw 3) and Spider (1, 2 and 4 suits) are played on one shared card table (`web/src/lib/cards`: `CardTable.svelte`, `geometry.ts`; each game keeps only its layout and rules). Every deal on offer can be won (Klondike's list and Spider's `winnable.json` come from the solvers).
+- **Moving.** Drag a card, or the run on top of it, to where it goes; a card lifts as soon as the finger moves and the legal landing spot is outlined. A tap sends a card (or run) to its best spot, and tapping it again sends it to the next one. A thumb that slips a few pixels is still a tap. Tap the stock to draw (Klondike; tap the empty stock to turn the waste over) or to deal a row (Spider). Undo, Hint and Restart (it asks first, and replays the same deal) are under the table, or in a rail beside it on a phone turned on its side. Klondike's Auto-finish appears once every card is face up and the solver says the rest is a formality. Keys: D draws or deals, U or Ctrl+Z undoes, H hints; Klondike also has Space, 1 to 7 (with Shift, the whole run), W and F; Spider has the arrows, Enter and S, and Shift-click or right-click selects a run.
+- **Where.** The table uses the whole window on a computer (pointer cursor on a card that can move, no text selection) and fills the screen when a phone is turned on its side, with the felt running under the notch and the cards and buttons inside the safe area. Screen readers hear a pile as its top card and its control (the stock button), not card by card.
+- **Settings.** About, Appearance: card sounds (soft ticks and chimes; the sound starts with the first tap) and the four-colour deck (clubs green, diamonds blue), which makes 2 and 4 suits easier to tell apart. Reduced motion skips every glide and the win show; the red outline of a refused move stays.
+- **Saves.** Spider's saves of genVersion 1 (cards as bare values) are migrated on open to the identity cards of genVersion 2 (`migrate` in `games/spider/index.ts`); a finished one stays finished. A migrated row is written back at the first move, or at once when it is finished. `e2e/spider-migrate.spec.ts` drives it through the real shell.
+- **Specs.** `e2e/klondike.spec.ts`, `spider.spec.ts` (the solver's line through the UI), `cards-touch|landscape|desktop.spec.ts` (the engine on a phone, on its side with notch insets, in a desktop window), `shell-table.spec.ts` (the shell around a table). The Spider specs are slow (about six minutes): run one with `PORT=4301 npx playwright test spider -g "<title>"`.
+
 ## Deploy
 CI (`.github/workflows/build.yml`) pushes `ghcr.io/meshaelr/arcade:<YYYYMMDD>-<shortsha>` and `:<fullsha>`.
 Run it as `docker run -p 8080:8080 -v arcade-data:/data <image>` behind a TLS proxy (the service worker needs HTTPS);
@@ -42,7 +50,7 @@ The image serves `/LICENSE.txt`, `/NOTICE.txt` and `/THIRD-PARTY-LICENSES.txt` (
 
 ## How to add a game
 A game agent edits ONLY these files. Never edit `games/core/*`, `games/meta.ts`, `web/src/games/registry.ts`,
-`web/src/lib`, `web/src/components`, `server/`. (A brand-new ninth game also needs one line in `games/meta.ts` and in `registry.ts`.)
+`web/src/lib`, `web/src/components`, `server/`. A card game sets `meta.layout: 'table'` and builds on `web/src/lib/cards` (see "The card games"). (A brand-new ninth game also needs one line in `games/meta.ts` and in `registry.ts`.)
 1. `games/<id>/meta.ts`: name, icon, `variants` (>= 1), `dailyVariant`, blurb. Static, no imports beyond the type.
 2. `games/<id>/index.ts`: default-export a `GameLogic` (`games/core/types.ts`), spreading `...meta`.
    Pure TypeScript, no DOM: `generate(seed, variant)` must be deterministic (use `rng(seed)` from `games/core/prng.ts`; never

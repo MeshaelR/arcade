@@ -151,6 +151,9 @@ body {
 html[data-layout='table'] #app {
   max-width: none;
   box-shadow: none;
+  /* the felt runs to the edges of a phone on its side; the header, the rail and the table's own frame keep to the safe area */
+  padding-left: 0;
+  padding-right: 0;
 }
 
 button,

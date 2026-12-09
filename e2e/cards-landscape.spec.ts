@@ -1,7 +1,7 @@
 import { expect, test } from './fixtures';
 import type { Page } from '@playwright/test';
 import logic from '../games/klondike/index';
-import { SEED, putKlondikeSave, solutionFor, sourceOfMove, tapCard } from './cards';
+import { SEED, putKlondikeSave, putSpiderSave, solutionFor, sourceOfMove, tapCard } from './cards';
 import { createProfile, uniqueName } from './helpers';
 import { COLS, initialState, rankTargets } from '../games/spider/rules';
 import { spiderPuzzle } from './cards';
@@ -228,5 +228,96 @@ test('klondike on its side: the status stacks in the rail, the floating Auto-fin
   for (const f of ['slot-f0', 'slot-f1', 'slot-f2', 'slot-f3']) {
     const b = (await page.getByTestId(f).boundingBox())!;
     expect(b.y + b.height, f).toBeLessThanOrEqual(board.y + board.height - 24 + 0.5);
+  }
+});
+
+// ---- the safe areas of a phone on its side, and the rail's status line --------------------------------------
+
+/** What a notched phone on its side reports: 47 px at the left and right (the notch, and the same on the far side), 21 px at the bottom. */
+async function notch(page: Page, l = 47, r = 47, b = 21) {
+  await page.evaluate(
+    ([a, c, d]) => {
+      const st = document.documentElement.style;
+      st.setProperty('--sal', `${a}px`);
+      st.setProperty('--sar', `${c}px`);
+      st.setProperty('--sab', `${d}px`);
+    },
+    [l, r, b],
+  );
+  await page.waitForTimeout(700);
+}
+
+for (const t of TABLES) {
+  test(`${t.id} on a notched phone: the felt runs to the edge, the cards and every control stay inside the safe area`, async ({ page }) => {
+    await createProfile(page, uniqueName('Ln'));
+    await t.open(page);
+    await notch(page);
+    const app = (await page.locator('#app').boundingBox())!;
+    expect(app.x).toBeLessThanOrEqual(0.5);
+    expect(app.width).toBeGreaterThanOrEqual(843.5);
+    // the felt starts at the screen edge: no cream strip beside the table
+    const board = (await page.getByTestId(t.board).boundingBox())!;
+    expect(board.x, 'the felt reaches the left edge').toBeLessThanOrEqual(0.5);
+    const felt = await page.getByTestId(t.board).evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { bg: cs.backgroundImage, w: el.getBoundingClientRect().width };
+    });
+    expect(felt.bg).toContain('gradient');
+    // cards, places, drop strips: inside the frame (left inset 47, up to the rail at the right), and above the bottom inset
+    const rail = await page.evaluate(() => document.querySelector('.panel')!.getBoundingClientRect().left);
+    for (const c of await page.locator('[data-id], [data-slot]').all()) {
+      const b = (await c.boundingBox())!;
+      expect(b.x, `${await c.getAttribute('data-testid')} left of the notch`).toBeGreaterThanOrEqual(47 - 0.5);
+      expect(b.x + b.width, `${await c.getAttribute('data-testid')} past the rail`).toBeLessThanOrEqual(rail + 0.5);
+      expect(b.y + b.height, `${await c.getAttribute('data-testid')} under the home indicator`).toBeLessThanOrEqual(390 - 21 + 0.5);
+    }
+    // the controls: header row and rail buttons are inside the safe area on both sides
+    for (const id of ['shell-home', 'shell-info', 'shell-timer']) {
+      const b = (await page.getByTestId(id).boundingBox())!;
+      expect(b.x, id).toBeGreaterThanOrEqual(47 - 0.5);
+      expect(b.x + b.width, id).toBeLessThanOrEqual(844 - 47 + 0.5);
+    }
+    for (const bt of await page.locator('.panel button').all()) {
+      const b = (await bt.boundingBox())!;
+      expect(b.x + b.width).toBeLessThanOrEqual(844 - 47 + 0.5);
+      expect(b.y + b.height).toBeLessThanOrEqual(390 - 21 + 0.5);
+    }
+    // and the game still works with the notch: a tap moves a card
+    await t.tap(page);
+  });
+}
+
+test('the rail status never wraps a line or leaves a separator dangling, in both games, down to a 568x320 phone', async ({ page }) => {
+  test.setTimeout(120_000);
+  const id = await createProfile(page, uniqueName('Lw'));
+  // the widest numbers a rail will see: a four-digit move count and a double-digit stock
+  const kp = logic.generate(SEED, 'draw3');
+  await putKlondikeSave(page, id, 'draw3', SEED, { ...logic.initialState(kp), moves: 1234 }, 5000);
+  const sp = spiderPuzzle('s1', 48213);
+  await putSpiderSave(page, id, 's1', 48213, { ...initialState(sp.cols), moves: 1234 }, 5000);
+  for (const [w, h] of [[844, 390], [667, 375], [568, 320]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    for (const [url, board] of [[`/play/klondike?seed=${SEED}&v=draw3`, 'kl-board'], ['/play/spider?seed=48213&v=s1', 'sp-board']] as const) {
+      await page.goto(url);
+      await expect(page.getByTestId(board)).toBeVisible();
+      await page.waitForTimeout(900);
+      const lines = await page.locator('.panel .status').first().evaluate((st) => {
+        const out: { text: string; h: number; lh: number; over: boolean }[] = [];
+        for (const e of st.querySelectorAll<HTMLElement>('.part, .score')) {
+          if (e.classList.contains('sr')) continue;
+          const cs = getComputedStyle(e);
+          out.push({ text: (e.textContent ?? '').trim(), h: e.getBoundingClientRect().height, lh: parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.25, over: e.scrollWidth > e.clientWidth + 1 });
+        }
+        return { out, inner: (st as HTMLElement).innerText, over: st.scrollWidth > st.clientWidth + 1 };
+      });
+      expect(lines.out.length, `${url} at ${w}x${h}`).toBeGreaterThanOrEqual(2);
+      for (const l of lines.out) {
+        expect(l.h, `${url} at ${w}x${h}: "${l.text}" is one line`).toBeLessThanOrEqual(l.lh * 1.2);
+        expect(l.over, `${url} at ${w}x${h}: "${l.text}" fits the rail`).toBe(false);
+        expect(l.text.endsWith('·') || l.text.startsWith('·')).toBe(false);
+      }
+      expect(lines.inner, `${url} at ${w}x${h}: no separator is drawn in the rail`).not.toContain('·');
+      expect(lines.over).toBe(false);
+    }
   }
 });

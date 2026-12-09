@@ -7,14 +7,15 @@
   import type { KPuzzle, KState, Option, Source } from '../../../../games/klondike/rules';
   import Sheet from '../../components/Sheet.svelte';
   import CardTable from '../../lib/cards/CardTable.svelte';
-  import { FLIGHT_MS } from '../../lib/cards/geometry';
+  import { shortWindow } from '../../lib/cards/geometry';
   import type { CardView, DropZone, SlotView } from '../../lib/cards/types';
   import { play as sfx, unlockSound } from '../../lib/sound';
   import { toast } from '../../lib/toast.svelte';
   import { ui } from '../../lib/ui.svelte';
   import { cardViews, colOf, dropZones, geometry, slotViews } from './layout';
   import { createSolver } from './solverClient';
-  import { drawLockMs, flippedCards, preferHint, tooFresh } from './taps';
+  import { doubleTapTail, flippedCards, preferHint, stockTapRefused, tooFresh } from './taps';
+  import type { TakenFrom } from './taps';
 
   let { puzzle, state: gs, update, ctx }: GameProps<KPuzzle, KState> = $props();
 
@@ -23,9 +24,9 @@
   // ---- geometry -----------------------------------------------------------------------------------------
   let tw = $state(0);
   let th = $state(0);
-  /** The bottom safe-area inset in px, measured from a probe: the table of a phone on its side reaches the home indicator. */
+  /** The bottom safe-area inset in px, measured by the table: the table of a phone on its side reaches the home indicator. */
   let inset = $state(0);
-  const geo = $derived(tw > 0 && th > 0 ? geometry(tw, th, inset) : null);
+  const geo = $derived(tw > 0 && th > 0 ? geometry(tw, th, inset, shortWindow()) : null);
   /** A new table size (a resize, a turn of the phone) moves everything at once instead of gliding. */
   const geoKey = $derived(`${tw}x${th}x${inset}`);
   let table = $state<ReturnType<typeof CardTable>>();
@@ -203,8 +204,10 @@
   let tipShown = false;
   /** When each card of a column last turned face up: a tap on it right then is the tail of a double tap. */
   const upAt = new Map<number, number>();
-  /** Stock taps are ignored until this time (the previous draw is still flying). */
-  let drawLockedUntil = 0;
+  /** When the stock last drew a card: a tap right after the LAST draw must not turn the waste over unseen (see stockTapRefused). */
+  let lastDrawAt = -Infinity;
+  /** The pile the last tap played a card from, and when: a second tap on it is the tail of a double tap. */
+  let taken: TakenFrom | null = null;
   const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function srcOf(id: number): Source | null {
@@ -217,7 +220,8 @@
   }
   const runOf = (src: Source): number[] => (src.k === 't' ? gs.tab[src.col]!.slice(src.idx) : [src.k === 'w' ? gs.waste[gs.waste.length - 1]! : cardOf(src.suit, gs.found[src.suit]!)]);
 
-  function tapSource(src: Source): void {
+  /** `pointer`: the tap is a click or a touch (a double click has a second one); a key press is always deliberate. */
+  function tapSource(src: Source, pointer = false): void {
     if (locked) return;
     const ids = runOf(src);
     const card = ids[0]!;
@@ -232,6 +236,8 @@
       }
     }
     if (src.k === 'f') return; // taking a card back off a foundation is a drag, never an accident
+    // the second click of a double click lands on the card the first one uncovered: it is not a request to play that one too
+    if (pointer && doubleTapTail(taken, src.k === 't' ? `t${src.col}` : 'waste', performance.now())) return;
     // the card Hint points at plays the hinted move, whatever the solver's other favourite would be
     const opts = preferHint(options(gs, src), hintOn && hint && !hint.stock && hint.card === card ? hint.move : null);
     const next = opts.length ? play(gs, opts[0]!.move, draw) : null;
@@ -240,6 +246,7 @@
       return;
     }
     lastTap = { card, prev: gs, opts, i: 0, expect: next.moves };
+    taken = { pile: src.k === 't' ? `t${src.col}` : 'waste', at: performance.now() };
     commit(gs, next, 'play', opts[0]!.dest.k === 'f' ? 'ok' : 'tap');
     if (opts.length > 1 && !tipShown && !isWon(next)) {
       tipShown = true;
@@ -248,24 +255,27 @@
   }
 
   function doDraw(): void {
-    if (locked || performance.now() < drawLockedUntil) return;
-    const m = gs.stock.length > 0 ? mv(K.DRAW) : mv(K.RECYCLE);
+    const now = performance.now();
+    if (locked || stockTapRefused(gs.stock.length, lastDrawAt, now, reducedMotion())) return;
+    const drawing = gs.stock.length > 0;
+    const m = drawing ? mv(K.DRAW) : mv(K.RECYCLE);
     const next = play(gs, m, draw);
     lastTap = null;
+    taken = null;
     if (!next) {
       ctx.haptic('err');
       return;
     }
+    // every tap is applied at once: the cards of the draw before simply carry on to their places
+    if (drawing) lastDrawAt = now;
     commit(gs, next);
-    let stagger = 0;
-    for (const d of delays.values()) stagger = Math.max(stagger, d);
-    drawLockedUntil = performance.now() + drawLockMs(stagger, FLIGHT_MS, reducedMotion());
   }
 
   function doUndo(): void {
     if (locked) return;
     const next = undoLast(gs);
     lastTap = null;
+    taken = null;
     if (next) commit(gs, next, 'undo');
   }
 
@@ -276,6 +286,7 @@
       return;
     }
     const at = gs.moves;
+    const asked = gs;
     hintBusy = true;
     let h: HintTarget | null = null;
     try {
@@ -284,7 +295,8 @@
       hintBusy = false;
     }
     // the player moved (or left) while the solver was thinking: its answer is about another table
-    if (destroyed || ctx.done || gs.moves !== at) return;
+    // (the move count cannot tell a Restart from no move at all: the table itself is what the answer was about; a hint-only update shares these arrays)
+    if (destroyed || ctx.done || gs.moves !== at || gs.tab !== asked.tab || gs.stock !== asked.stock || gs.waste !== asked.waste) return;
     if (!h) {
       toast('No useful move. Try Undo.');
       ctx.haptic('err');
@@ -298,6 +310,7 @@
   function confirmRestart(): void {
     restartOpen = false;
     lastTap = null;
+    taken = null;
     hint = null;
     commit(gs, restartState(puzzle, gs), 'restart');
   }
@@ -379,7 +392,7 @@
     if (v.pile === 'stock') return doDraw();
     if (tooFresh(upAt.get(id), performance.now())) return; // the second tap of a double tap: the card has not been seen yet
     const src = srcOf(id);
-    if (src) tapSource(src);
+    if (src) tapSource(src, true);
     else if (v.pile === 'waste') reject([id]); // a card under the top of a fanned waste
   }
   function onslot(key: string): void {
@@ -430,6 +443,7 @@
       bind:this={table}
       bind:width={tw}
       bind:height={th}
+      bind:inset
       cards={views}
       slots={slotList}
       cw={geo?.cw ?? 0}
@@ -444,32 +458,31 @@
       onlift={() => ctx.haptic('tap')}
       testid="kl-board"
       label="Klondike table"
-    />
-    {#if geo}
-      <!-- the stock as a control for keyboard and screen-reader users: it sits over the pile, takes no pointer (the table
-           handles those) and answers Enter, Space and a screen reader's activate -->
-      <button
-        type="button"
-        class="stock-btn"
-        style:left="{geo.stock.x}px"
-        style:top="{geo.stock.y}px"
-        style:width="{geo.cw}px"
-        style:height="{geo.ch}px"
-        aria-label={drawLabel}
-        aria-disabled={locked || nStock + nWaste === 0}
-        onclick={doDraw}
-        data-testid="kl-draw"
-      ></button>
-    {/if}
+    >
+      {#if geo}
+        <!-- the stock as a control for keyboard and screen-reader users: it sits over the pile, takes no pointer (the table
+             handles those) and answers Enter, Space and a screen reader's activate -->
+        <button
+          type="button"
+          class="stock-btn"
+          style:left="{geo.stock.x}px"
+          style:top="{geo.stock.y}px"
+          style:width="{geo.cw}px"
+          style:height="{geo.ch}px"
+          aria-label={drawLabel}
+          aria-disabled={locked || nStock + nWaste === 0}
+          onclick={doDraw}
+          data-testid="kl-draw"
+        ></button>
+      {/if}
+    </CardTable>
     {#if showFloat}
       <button type="button" class="float-finish" onclick={doFinish} data-testid="kl-autofinish">Auto-finish</button>
     {/if}
-    <div class="inset-probe" aria-hidden="true" bind:clientHeight={inset}></div>
   </div>
 
   <div class="panel">
     <div class="status" aria-live="polite">
-      <span class="win">✓ Every deal is winnable</span>
       <span class="count-moves" data-testid="kl-status">
         {#if nStock + nWaste === 0}<span class="part">Stock empty</span>{:else}<span class="part">Stock {nStock}</span><span class="dot">&nbsp;·&nbsp;</span><span class="part">Waste {nWaste}</span>{/if}<span class="dot">&nbsp;·&nbsp;</span><span class="part"><span data-testid="kl-moves">{gs.moves}</span> {gs.moves === 1 ? 'move' : 'moves'}</span>
       </span>
@@ -479,7 +492,7 @@
       <button type="button" class="act" class:busy={hintBusy} onclick={doHint} disabled={locked} aria-busy={hintBusy} data-testid="kl-hint" title="Hint (H)"><span class="ic" aria-hidden="true">💡</span><span class="lb">Hint</span></button>
       <button type="button" class="act" onclick={() => (restartOpen = true)} disabled={locked || gs.undo.length === 0} data-testid="kl-restart" title="Restart this deal"><span class="ic" aria-hidden="true">⟲</span><span class="lb">Restart</span></button>
       {#if canFinish}
-        <button type="button" class="act fin" onclick={doFinish} data-testid="kl-finish" title="Auto-finish (F)"><span class="ic" aria-hidden="true">✓</span><span class="lb">Auto-finish</span></button>
+        <button type="button" class="act fin" onclick={doFinish} data-testid="kl-finish" title="Auto-finish (F)"><span class="ic" aria-hidden="true">✓</span><span class="lb"><span class="long">Auto-finish</span><span class="short" aria-hidden="true">Finish</span></span></button>
       {/if}
     </div>
   </div>
@@ -515,19 +528,15 @@
     display: flex;
     justify-content: space-between;
     gap: 8px;
-    padding: 4px 12px 2px;
+    padding: 4px calc(12px + var(--sar)) 2px calc(12px + var(--sal));
     font-size: 0.78rem;
     color: var(--muted);
     white-space: nowrap;
   }
-  .win {
-    color: var(--ok-text);
-    font-weight: 600;
-  }
   .bar {
     display: flex;
     gap: 8px;
-    padding: 4px 10px calc(8px + var(--sab));
+    padding: 4px calc(10px + var(--sar)) calc(8px + var(--sab)) calc(10px + var(--sal));
   }
   .act {
     flex: 1;
@@ -551,6 +560,24 @@
   .act:disabled {
     opacity: 0.45;
   }
+  .act {
+    min-width: 0;
+  }
+  .act .short {
+    display: none;
+  }
+  /* four buttons on a narrow phone: the long word would push the last one against the edge of the screen */
+  @media (max-width: 420px) {
+    .bar {
+      gap: 6px;
+    }
+    .act .long {
+      display: none;
+    }
+    .act .short {
+      display: inline;
+    }
+  }
   .act.fin:not(:disabled) {
     background: var(--accent);
     border-color: var(--accent);
@@ -568,15 +595,6 @@
   .stock-btn:focus-visible {
     outline: 3px solid var(--accent);
     outline-offset: 2px;
-  }
-  .inset-probe {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 1px;
-    height: var(--sab, 0px); /* its own height, so the resize observer sees the inset change when the phone turns */
-    visibility: hidden;
-    pointer-events: none;
   }
   .act.busy {
     animation: think 0.9s ease-in-out infinite;
@@ -632,16 +650,13 @@
     }
     .panel {
       flex: none;
-      width: 68px;
+      width: calc(68px + var(--sar));
       max-width: none;
       margin: 0;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      padding: 4px 4px calc(4px + var(--sab)) 4px;
-    }
-    .win {
-      display: none;
+      padding: 4px calc(4px + var(--sar)) calc(4px + var(--sab)) 4px;
     }
     .status {
       order: 2;
@@ -674,6 +689,13 @@
     }
     .act .ic {
       font-size: 1.15rem;
+    }
+    /* the rail is 60 px wide: the short word keeps its margin inside the green button */
+    .act .long {
+      display: none;
+    }
+    .act .short {
+      display: inline;
     }
   }
   @media (prefers-reduced-motion: reduce) {

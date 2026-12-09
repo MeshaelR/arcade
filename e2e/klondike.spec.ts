@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { K, allFaceUp, initialKState, mvKind, options, play, sourceCard } from '../games/klondike/rules';
+import { K, allFaceUp, initialKState, mvA, mvKind, options, play, sourceCard } from '../games/klondike/rules';
 import { dealFrom } from '../games/klondike/deal';
 import { SCAN_BUDGET } from '../games/klondike/deals';
 import { HintPlanner } from '../games/klondike/hint';
@@ -77,7 +77,13 @@ test('plays a Draw 1 deal to the completion sheet by tapping and dragging; a rel
   await expect(page.getByTestId('kl-board')).toBeVisible();
   await expect(moves(page)).toHaveText('0');
   await expect(page.getByTestId('kl-status')).toContainText('Stock 24 · Waste 0');
-  await expect(page.getByText('Every deal is winnable')).toBeVisible();
+  // "Every deal is winnable" is in the game's info text, not in the status line
+  await expect(page.getByTestId('kl-status')).not.toContainText('winnable');
+  await expect(page.getByText('Every deal is winnable')).toHaveCount(0);
+  await page.getByTestId('shell-info').click();
+  await expect(page.getByTestId('info-sheet')).toContainText('Every deal here can be won');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('info-sheet')).toBeHidden();
 
   const { p, plan } = solutionFor('draw1', SEED);
   expect(plan.length).toBeGreaterThan(50);
@@ -325,6 +331,37 @@ test('the tallest column fits phone screens without scrolling (360x640, 390x844,
   }
 });
 
+test('a thumb that slips 12 px on a card still taps it ("1 move"); Shift+digit works on any keyboard layout', async ({ page }) => {
+  test.setTimeout(60_000);
+  await createProfile(page, uniqueName('Ks'));
+  await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+  await expect(page.getByTestId('kl-board')).toBeVisible();
+  await page.waitForTimeout(1700);
+  const { p, plan } = solutionFor('draw1', SEED);
+  const st = logic.initialState(p);
+  const code = sourceCard(st, sourceOfMove(st, plan[0]!));
+  const box = (await page.getByTestId(`card-${code}`).boundingBox())!;
+  const x = box.x + 10;
+  const y = box.y + 10;
+  // a finger that lands, lifts the card (past 10 px) and comes back within 14 px of where it began, quickly: a tap, not a drop
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 4, y: y + 6 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 6, y: y + 11 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.getByTestId('kl-moves')).toHaveText('1');
+  await expect(page.getByTestId('kl-status')).toContainText('1 move');
+  await expect(page.getByTestId('kl-status')).not.toContainText('1 moves');
+  await page.getByTestId('kl-undo').click();
+  await expect(page.getByTestId('kl-moves')).toHaveText('2');
+  await expect(page.getByTestId('kl-status')).toContainText('2 moves');
+  // a Canadian-French Shift+2 produces "é"; only the physical key says which column was meant
+  const col = mvA(plan[0]!);
+  await page.evaluate((c) => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'É', code: `Digit${c + 1}`, shiftKey: true })), col);
+  await expect(page.getByTestId('kl-moves')).toHaveText('3');
+  expect(await pileOf(page, code)).toMatch(/^f/);
+});
+
 test('desktop: mouse and physical keyboard play it', async ({ browser }) => {
   test.setTimeout(60_000);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -558,8 +595,8 @@ test('the label of the stock turns to "Turn the waste over" when the stock is ou
   await expect(page.getByRole('button', { name: 'Turn the waste over' })).toHaveCount(1);
 });
 
-test('a double tap on the stock is one draw, and on the last card it does not turn the waste over unseen', async ({ page }) => {
-  const id = await createProfile(page, uniqueName('Kdt'));
+test('every tap on the stock draws, even a second one while the first card is still flying', async ({ page }) => {
+  await createProfile(page, uniqueName('Kdt'));
   await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
   await page.waitForTimeout(1200);
   const b = (await page.getByTestId('slot-stock').boundingBox())!;
@@ -567,14 +604,9 @@ test('a double tap on the stock is one draw, and on the last card it does not tu
   const y = b.y + b.height / 2;
   await page.touchscreen.tap(x, y);
   await page.waitForTimeout(60);
-  await page.touchscreen.tap(x, y); // while the card is still flying
-  await expect(moves(page)).toHaveText('1');
-  await page.waitForTimeout(500);
-  await expect(moves(page)).toHaveText('1');
-  await calm(page);
-  await page.touchscreen.tap(x, y);
+  await page.touchscreen.tap(x, y); // while the card is still flying: Microsoft and MobilityWare take it too
   await expect(moves(page)).toHaveText('2');
-  void id;
+  await expect(page.getByTestId('kl-status')).toContainText('Stock 22 · Waste 2');
 });
 
 test('a double tap on the last card of the stock draws it and stops: the waste is not turned over unseen', async ({ page }) => {
@@ -749,4 +781,90 @@ test('the Auto-finish button floats only where it covers no card', async ({ page
     const hit = b.x < f.x + f.width && f.x < b.x + b.width && b.y < f.y + f.height && f.y < b.y + b.height;
     expect(hit, `card ${await c.getAttribute('data-id')} is under the Auto-finish button`).toBe(false);
   }
+});
+
+test('fast stock taps are all applied: six taps about 130 ms apart draw six times in Draw 3 (none is thrown away while the cards fly)', async ({ page }) => {
+  await createProfile(page, uniqueName('Kq'));
+  await page.goto(`/play/klondike?seed=${SEED}&v=draw3`);
+  await expect(page.getByTestId('kl-board')).toBeVisible();
+  await page.waitForTimeout(1300); // the deal-in
+  const b = (await page.getByTestId('slot-stock').boundingBox())!;
+  for (let i = 0; i < 6; i++) {
+    await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+    await page.waitForTimeout(100);
+  }
+  await expect(page.getByTestId('kl-status')).toContainText('Stock 6 · Waste 18');
+  await expect(moves(page)).toHaveText('6');
+});
+
+/** A position of this deal's solution where a column has two face-up cards and, once the top one is sent up, the second can go too. */
+function doubleTapSpot() {
+  const { p, plan } = solutionFor('draw1', SEED);
+  let st = logic.initialState(p);
+  for (const m of plan) {
+    for (let col = 0; col < 7; col++) {
+      const n = st.tab[col]!.length;
+      if (n - st.down[col]! < 2) continue;
+      const first = options(st, { k: 't', col, idx: n - 1 })[0];
+      if (!first) continue;
+      const next = play(st, first.move, p.draw)!;
+      if (options(next, { k: 't', col, idx: n - 2 }).length > 0) return { st, col, top: st.tab[col]![n - 1]!, below: st.tab[col]![n - 2]! };
+    }
+    st = play(st, m, p.draw)!;
+  }
+  throw new Error('no double-tap spot in this solution');
+}
+
+test('a double tap on a column card plays that card and no other (the card under it is not a second request)', async ({ page }) => {
+  test.setTimeout(60_000);
+  const id = await createProfile(page, uniqueName('Kd'));
+  const { st, col, top, below } = doubleTapSpot();
+  await putKlondikeSave(page, id, 'draw1', SEED, st, 90_000);
+  await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+  await expect(moves(page)).toHaveText(String(st.moves));
+  await page.waitForTimeout(1300);
+  const box = await settled(page.getByTestId(`card-${top}`));
+  const x = box.x + 10;
+  const y = box.y + 10;
+  await page.touchscreen.tap(x, y);
+  await page.waitForTimeout(120);
+  await page.touchscreen.tap(x, y); // lands on the card the first move uncovered
+  await page.waitForTimeout(700);
+  await expect(moves(page)).toHaveText(String(st.moves + 1));
+  expect(await pileOf(page, below)).toBe(`t${col}`);
+  // a tap on another pile right after a move is deliberate fast play, and still works
+});
+
+test('the kings stay on the foundations while the table celebrates: the result opens over a finished table, not an empty one', async ({ page }) => {
+  test.setTimeout(150_000);
+  const id = await createProfile(page, uniqueName('Kk'));
+  const { p, plan } = solutionFor('draw1', SEED);
+  let st = logic.initialState(p);
+  let i = 0;
+  while (!allFaceUp(st)) st = play(st, plan[i++]!, p.draw)!;
+  await putKlondikeSave(page, id, 'draw1', SEED, st, 90_000);
+  await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+  await expect(page.getByTestId('kl-autofinish')).toBeVisible();
+  await page.getByTestId('kl-autofinish').click();
+  await expect(page.getByTestId('kl-board')).toHaveClass(/celebrating/, { timeout: 60_000 });
+  // while queens are thrown off, no king has an animation: they never leave
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const n = (sel: string) => Array.from(document.querySelectorAll(sel)).reduce((a, e) => a + e.getAnimations().length, 0);
+        return n('[data-pile^="f"][data-idx="11"]') > 0 && n('[data-pile^="f"][data-idx="12"]') === 0;
+      }),
+    )
+    .toBe(true);
+  await expect(page.getByTestId('done-sheet')).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(800);
+  // behind the sheet, and after the table is quiet again, all four kings are on their places
+  const places = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('[data-pile^="f"][data-idx="12"]')).map((e) => {
+      const r = e.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, op: getComputedStyle(e).opacity };
+    }),
+  );
+  expect(places).toHaveLength(4);
+  for (const k of places) expect(Number(k.op)).toBe(1);
 });

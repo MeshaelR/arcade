@@ -65,6 +65,20 @@ export const insideWithSlop = (px: number, py: number, r: Rect, slop = TARGET_SL
 // ---- sizes ---------------------------------------------------------------------------------------------------------
 /** The widest a card ever gets, however big the window. */
 export const MAX_CW = 150;
+/** A table shorter than this (and wider than high) is a phone on its side: the games use their side arrangement. */
+export const SHORT_TABLE = 480;
+/** A table this short is always arranged for a phone on its side, whatever device it is on: nothing else fits a card worth reading. */
+export const TINY_TABLE = 380;
+/**
+ * Is this table a phone on its side? It is short and wider than high, AND the window is a short landscape one (`shortWindow`:
+ * the shell's own media query, which a phone turned sideways meets and a laptop's browser window does not). So a mouse-driven
+ * window does not flip its whole arrangement because a bookmarks bar took 25 px; only a really tiny table (under TINY_TABLE) does.
+ * The default is the table's size alone, for callers that have no window to ask.
+ */
+export const isSideways = (w: number, h: number, shortWindow = true): boolean => w > h && (h < TINY_TABLE || (h < SHORT_TABLE && shortWindow));
+/** The window of a phone on its side: the same media query as the shell's rail and header (GameShell, both games). */
+export const SHORT_WINDOW_QUERY = '(orientation: landscape) and (max-height: 480px) and (min-aspect-ratio: 3/2)';
+export const shortWindow = (): boolean => typeof matchMedia === 'function' && matchMedia(SHORT_WINDOW_QUERY).matches;
 /** The narrowest the games go. */
 export const MIN_CW = 24;
 export const cardHeight = (cw: number): number => Math.round(cw * CARD_RATIO);
@@ -100,7 +114,7 @@ export interface FanInput {
   /**
    * Optional: a roomier comfortable face-up step in px (a phone held upright, with half the felt empty, can open the fan up for
    * bigger tap targets). Ignored when it is not larger than the default round(1.3 * indexBand); the squeeze then runs from this
-   * value down as usual. Klondike does not pass it.
+   * value down as usual. Both games pass openFuStep(...) here, so a column fans the same way in Klondike and in Spider.
    */
   fuComfort?: number;
 }
@@ -153,6 +167,31 @@ function fanStepsRaw(i: FanInput): { fd: number; fu: number } {
   return { fd: fdMin, fu: FU_FLOOR };
 }
 
+/** The fan never opens beyond this share of the card's height. */
+export const OPEN_FRAC = 0.5;
+
+export interface OpenInput {
+  cw: number;
+  ch: number;
+  /** Distance from the top of the tableau to the bottom of the table. */
+  span: number;
+  /** The game's reference column (the one fitCard sizes the card for). */
+  refDown: number;
+  refUp: number;
+}
+
+/**
+ * The roomy face-up step of a table that has space to spare, for fanSteps' `fuComfort`: the step at which the reference column
+ * (comfortable face-down steps, refUp face-up cards) just fills `span`, between the default comfortable step and OPEN_FRAC of a
+ * card's height. A short table gets the default back; a tall one gets bigger targets for every card of a run. The ONE place
+ * both games decide how far a fan opens.
+ */
+export function openFuStep(i: OpenInput): number {
+  const base = faceUpComfort({ cw: i.cw });
+  const room = Math.floor((i.span - i.ch - i.refDown * fdComfort(i.ch)) / Math.max(1, i.refUp - 1));
+  return clampN(room, base, Math.max(base, Math.round(i.ch * OPEN_FRAC)));
+}
+
 export interface FitInput {
   /** Never wider than this. */
   maxCw: number;
@@ -167,13 +206,19 @@ export interface FitInput {
   extraH: number | ((ch: number) => number);
   /** Smallest card to return when nothing fits (default MIN_CW). */
   minCw?: number;
+  /**
+   * The share of the index band a face-up step of the reference column is sized at (default 1: the whole band). The worst
+   * column is rare, and the rank and suit sit in the upper 85% of the band, so a table may size its card for 0.85 and let the
+   * fan squeeze a little further (fanSteps does) on the rare long column, instead of shrinking every card for it.
+   */
+  fuFrac?: number;
 }
 
 /** Height of the reference column of a card `cw` wide, at its tightest readable fan (index band up, face-down minimum). */
-export function referenceHeight(cw: number, refDown: number, refUp: number): number {
+export function referenceHeight(cw: number, refDown: number, refUp: number, fuFrac = 1): number {
   const ch = cardHeight(cw);
   const n = stepCounts(refDown, refUp);
-  return n.down * fdLeast(ch) + n.up * indexBand(cw) + ch;
+  return n.down * fdLeast(ch) + n.up * Math.max(FU_FLOOR, Math.round(indexBand(cw) * fuFrac)) + ch;
 }
 
 /**
@@ -186,7 +231,7 @@ export function fitCard(i: FitInput): number {
   for (let cw = Math.floor(Math.min(i.maxCw, i.widthCw)); cw > min; cw--) {
     const ch = cardHeight(cw);
     const extra = typeof i.extraH === 'function' ? i.extraH(ch) : i.extraH;
-    if (extra + referenceHeight(cw, i.refDown, i.refUp) <= i.availH) return cw;
+    if (extra + referenceHeight(cw, i.refDown, i.refUp, i.fuFrac) <= i.availH) return cw;
   }
   return min;
 }

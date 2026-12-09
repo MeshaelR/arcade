@@ -8,9 +8,9 @@
  * The card size and every fan step come from the shared engine geometry (lib/cards/geometry.ts): the card is the largest
  * for which a reference column of five face-down and sixteen face-up cards fits with its face-up step at indexBand, so a
  * strip always shows rank AND suit; a column that grows compresses its fan below that comfortable step by fanSteps. Where
- * the table is roomier than that, the fan opens up (fuWish) so each card of a run is a bigger target.
+ * the table is roomier than that, the fan opens up (fuOpen) so each card of a run is a bigger target.
  */
-import { MAX_CW, cardHeight, fanSteps, fitCard, indexBand } from '../../lib/cards/geometry';
+import { MAX_CW, cardHeight, fanSteps, fitCard, indexBand, isSideways, openFuStep } from '../../lib/cards/geometry';
 import type { CardView, DropZone, SlotView } from '../../lib/cards/types';
 import { COLS, DEALS, RUN, canMove, rankOf, suitOf, topRunLen } from '../../../../games/spider/rules';
 import type { Board } from '../../../../games/spider/rules';
@@ -41,7 +41,7 @@ export interface Geo {
   /** Whether every place is drawn (they do not overlap), or only the next free one. */
   allPlaces: boolean;
   /** The face-up step a column opens up to when the table has room (engine `fanSteps` fuComfort). */
-  fuWish: number;
+  fuOpen: number;
 }
 
 /** The column the card size is chosen for: five face down, a whole king-to-ace run and three more face up. */
@@ -49,8 +49,6 @@ export const REF_DOWN = 5;
 export const REF_UP = RUN + 3;
 /** Places for finished runs: eight, one per run of the two decks. */
 export const PLACES = 8;
-/** The fan never opens beyond this share of the card's height. */
-const OPEN_MAX = 0.55;
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
@@ -83,12 +81,8 @@ function sideCard(w: number, h: number): number {
   return fitCard({ maxCw: MAX_CW, widthCw, availH: h, refDown: REF_DOWN, refUp: REF_UP, extraH: 2 * pad });
 }
 
-/** The face-up step that lets the reference column fill the table's height, between the engine's comfortable step and OPEN_MAX of a card. */
-function wish(cw: number, ch: number, span: number): number {
-  const fdC = Math.max(6, Math.round(ch * 0.1));
-  const room = Math.floor((span - ch - REF_DOWN * fdC) / (REF_UP - 1));
-  return clamp(room, Math.round(indexBand(cw) * 1.3), Math.max(Math.round(indexBand(cw) * 1.3), Math.round(ch * OPEN_MAX)));
-}
+/** The face-up step the fan opens up to on a roomy table: the engine's, for this game's reference column. */
+const openStep = (cw: number, ch: number, span: number): number => openFuStep({ cw, ch, span, refDown: REF_DOWN, refUp: REF_UP });
 
 function build(mode: 'top' | 'side', cw: number, w: number, h: number): Geo {
   const { pad, gap } = margins(w);
@@ -116,7 +110,7 @@ function build(mode: 'top' | 'side', cw: number, w: number, h: number): Geo {
       stock: Array.from({ length: DEALS }, (_, j) => ({ x: anchor + j * ss, y: pad })),
       found: Array.from({ length: PLACES }, (_, i) => ({ x: x0 + i * fs, y: pad })),
       allPlaces: fs >= cw,
-      fuWish: wish(cw, ch, h - pad - tabY),
+      fuOpen: openStep(cw, ch, h - pad - tabY),
     };
   }
   const lane = laneOf(cw, gap);
@@ -141,7 +135,7 @@ function build(mode: 'top' | 'side', cw: number, w: number, h: number): Geo {
     stock: Array.from({ length: DEALS }, (_, j) => ({ x: x0 + j * o, y: yStock - j * o })),
     found: Array.from({ length: PLACES }, (_, i) => ({ x: x0, y: pad + i * fs })),
     allPlaces: false,
-    fuWish: wish(cw, ch, h - 2 * pad),
+    fuOpen: openStep(cw, ch, h - 2 * pad),
   };
 }
 
@@ -153,9 +147,11 @@ export function arrangements(w: number, h: number): { top: Geo; side: Geo } {
 /**
  * The layout for a table of this size: the arrangement that gives the larger cards. A tie goes to the side column on a
  * table wider than it is tall (the columns get the full height) and to the top row on a table taller than it is wide.
+ * `inset` is the bottom safe-area inset, which only a phone on its side (a short, wide table) gives up.
  */
-export function geometry(w: number, h: number): Geo {
-  const a = arrangements(w, h);
+export function geometry(w: number, h: number, inset = 0, shortWindow = true): Geo {
+  // a phone on its side: the table runs down to the home indicator, and no card or place may sit under it
+  const a = arrangements(w, isSideways(w, h, shortWindow) ? h - Math.max(0, inset) : h);
   if (a.side.cw === a.top.cw) return w > h ? a.side : a.top;
   return a.side.cw > a.top.cw ? a.side : a.top;
 }
@@ -166,7 +162,7 @@ export function geometry(w: number, h: number): Geo {
  */
 export function steps(g: Geo, nDown: number, nUp: number): { fd: number; fu: number } {
   const span = g.bottom - g.tabY;
-  const r = fanSteps({ ch: g.ch, cw: g.cw, nDown, nUp, span, fuComfort: g.fuWish });
+  const r = fanSteps({ ch: g.ch, cw: g.cw, nDown, nUp, span, fuComfort: g.fuOpen });
   // the engine stops at its floors and lets the column overflow; a column that long (twenty-odd cards on a short table) is
   // squeezed on, because a card must never leave the table
   const downSteps = nUp > 0 ? nDown : Math.max(0, nDown - 1);
@@ -178,6 +174,64 @@ export function steps(g: Geo, nDown: number, nUp: number): { fd: number; fu: num
   if (downSteps * fd + upSteps * fu > room && downSteps > 0) fd = Math.max(1, Math.min(fd, Math.floor((room - upSteps * fu) / downSteps)));
   if (downSteps * fd + upSteps * fu > room && upSteps > 0) fu = Math.max(1, Math.floor((room - downSteps * fd) / upSteps));
   return { fd, fu };
+}
+
+/** A face-up step is not squeezed below this share of the index band while another card of the column can give way instead. */
+export const SQUEEZE_FRAC = 0.7;
+/** ... and the dimmed cards (nobody can pick them up) may be squeezed down to this share before the movable run has to give way too. */
+export const DIM_FRAC = 0.4;
+
+export interface ColSteps {
+  /** Below a face-down card. */
+  fd: number;
+  /** Below a face-up card that is NOT part of the movable run (dimmed: it cannot be picked up, so it only has to be recognised). */
+  dim: number;
+  /** Below a card of the movable run (the cards a finger goes for): these keep the full index band as long as they can. */
+  run: number;
+}
+
+/**
+ * The steps of a column of nDown face-down and nUp face-up cards whose last `run` face-up cards are the movable run. While the
+ * even squeeze (`steps`) still shows every index whole, all face-up steps are the same. Once it would cut into the band, the
+ * dimmed cards above the run give way first and the run keeps its whole band: the dimmed ones down to DIM_FRAC of the band
+ * (SQUEEZE_FRAC where the column allows), and only then does the run's step shrink as well, never below SQUEEZE_FRAC.
+ * When nothing of the kind fits, the even squeeze stands.
+ */
+export function colSteps(g: Geo, nDown: number, nUp: number, run: number): ColSteps {
+  const even = steps(g, nDown, nUp);
+  const same: ColSteps = { fd: even.fd, dim: even.fu, run: even.fu };
+  const band = indexBand(g.cw);
+  if (even.fu >= band || nUp < 2) return same;
+  const runSteps = Math.max(0, Math.min(run, nUp) - 1);
+  const dimSteps = nUp - 1 - runSteps;
+  if (dimSteps <= 0) return same;
+  const left = g.bottom - g.tabY - g.ch - nDown * even.fd;
+  const comfy = Math.max(1, Math.ceil(band * SQUEEZE_FRAC));
+  const least = Math.max(1, Math.ceil(band * DIM_FRAC));
+  if (even.fu < least) return same;
+  // 1. the run keeps its band; the dimmed cards take what is left
+  const dim = Math.floor((left - runSteps * band) / dimSteps);
+  if (dim >= least) return { fd: even.fd, dim: Math.min(dim, band), run: band };
+  // 2. the dimmed cards at their least; the run takes the rest, not below SQUEEZE_FRAC
+  const spare = left - dimSteps * least;
+  const runStep = runSteps > 0 ? Math.min(band, Math.floor(spare / runSteps)) : band;
+  if (spare >= runSteps * comfy && runStep > even.fu) return { fd: even.fd, dim: least, run: runStep };
+  return same;
+}
+
+/** The y of every card of a column (`col` codes, the first `nDown` face down): the dimmed cards above the movable run take the smaller step. */
+export function columnYs(g: Geo, col: readonly number[], nDown: number): number[] {
+  const nUp = col.length - nDown;
+  const run = topRunLen(col, nDown);
+  const s = colSteps(g, nDown, nUp, run);
+  const runFrom = col.length - run;
+  const ys: number[] = [];
+  let y = g.tabY;
+  for (let i = 0; i < col.length; i++) {
+    ys.push(y);
+    y += i < nDown ? s.fd : i < runFrom ? s.dim : s.run;
+  }
+  return ys;
 }
 
 /** Which slot a stock chunk sits in: chunk 0 is dealt first and sits at the front (slot 4), so nothing moves when it goes. */
@@ -198,18 +252,14 @@ export function cardViews(b: Board, stockCards: readonly number[], g: Geo): Card
   for (let c = 0; c < COLS; c++) {
     const col = b.cols[c]!;
     const nd = b.down[c]!;
-    const { fd, fu } = steps(g, nd, col.length - nd);
     const movableFrom = col.length - topRunLen(col, nd);
-    let y = g.tabY;
-    for (let i = 0; i < col.length; i++) {
-      put(col[i]!, { x: g.col[c]!, y, z: 10 + i, up: i >= nd, pile: `t${c}`, idx: i, dim: i < movableFrom });
-      y += i < nd ? fd : fu;
-    }
+    const ys = columnYs(g, col, nd);
+    for (let i = 0; i < col.length; i++) put(col[i]!, { x: g.col[c]!, y: ys[i]!, z: 10 + i, up: i >= nd, pile: `t${c}`, idx: i, dim: i < movableFrom });
   }
   b.found.forEach((run, n) => {
     const at = g.found[n]!;
     // the run is listed King first, Ace last; the King ends on top
-    run.forEach((code, k) => put(code, { x: at.x, y: at.y, z: 100 + n * (RUN + 1) + (RUN - k), up: true, pile: `f${n}`, idx: RUN - 1 - k, covered: k > 0 }));
+    run.forEach((code, k) => put(code, { x: at.x, y: at.y, z: 100 + n * (RUN + 1) + (RUN - k), up: true, pile: `f${n}`, idx: RUN - 1 - k, covered: k > 0, ...(k === 0 ? { stays: true } : {}) }));
   });
   for (let chunk = DEALS - b.stock; chunk < DEALS; chunk++) {
     const at = g.stock[slotOfChunk(chunk)]!;
@@ -238,10 +288,16 @@ export function slotViews(b: Board, g: Geo, warnEmpty = false): SlotView[] {
   return out;
 }
 
-/** Where the first card of a run of `run` cards dropped on column `col` would come to rest (the column compresses to take it). */
-export function landing(b: Board, col: number, run: number, g: Geo): Pt {
-  const len = b.cols[col]!.length;
+/**
+ * Where the first card of a run of `run` cards dropped on column `col` would come to rest (the column compresses to take it).
+ * With the moved cards themselves (`moved`) the column is laid out exactly as it will be after the drop; without them the
+ * run is taken to be one movable run of its own.
+ */
+export function landing(b: Board, col: number, run: number, g: Geo, moved?: readonly number[]): Pt {
+  const cards = b.cols[col]!;
+  const len = cards.length;
   const nd = b.down[col]!;
+  if (moved) return { x: g.col[col]!, y: columnYs(g, [...cards, ...moved], nd)[len]! };
   const { fd, fu } = steps(g, nd, len - nd + run);
   return { x: g.col[col]!, y: g.tabY + nd * fd + (len - nd) * fu };
 }
@@ -255,7 +311,7 @@ export function dropZones(b: Board, from: number, idx: number, g: Geo): DropZone
   const zones: DropZone[] = [];
   for (let j = 0; j < COLS; j++) {
     if (!canMove(b, from, idx, j)) continue;
-    const at = landing(b, j, run, g);
+    const at = landing(b, j, run, g, b.cols[from]!.slice(idx));
     zones.push({ key: `t${j}`, x: g.col[j]! - g.gap / 2, y: g.tabY, w: g.cw + g.gap, h: g.h - g.tabY, lx: at.x, ly: at.y });
   }
   return zones;

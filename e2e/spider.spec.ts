@@ -3,7 +3,7 @@ import { expect, test } from './fixtures';
 import { centreOf, dragTo, drawStock, pileOf, putSpiderSave, quiet, settled, spiderPuzzle, tableSnapshot, tapCard } from './cards';
 import { createProfile, saveOnServer, uniqueName } from './helpers';
 import { GEN_VERSION } from './spiderdeal';
-import { COLS, DEALS, RUN, canProgress, hasAnyMove, initialState, nextRow, play, rankTargets, undoLast } from '../games/spider/rules.ts';
+import { COLS, DEALS, RUN, canProgress, hasAnyMove, initialState, nextRow, play, rankTargets, topRunLen, undoLast } from '../games/spider/rules.ts';
 import type { Action, SpiderState } from '../games/spider/rules.ts';
 import { solveDeal } from '../games/spider/solver.ts';
 
@@ -1124,4 +1124,105 @@ test('cards outside their column\'s movable run are dimmed, the movable ones and
   await tapCard(page, nine);
   await expect(page.locator('.hl-bad').first()).toBeVisible();
   await expect(moves(page)).toHaveText(String(st.moves));
+});
+
+test('a slow double tap (330 ms apart) still plays only the card it was aimed at, not the one its move turned up', async ({ page }) => {
+  test.setTimeout(60_000);
+  await createProfile(page, uniqueName('Sq'));
+  // a column whose top card has a move and whose uncovered card has one too
+  let spot: { code: number } | null = null;
+  for (let c = 0; c < COLS && !spot; c++) {
+    const idx = s0.cols[c]!.length - 1;
+    const to = rankTargets(s0, c, idx)[0];
+    if (to === undefined) continue;
+    const next = play(puzzle.stock, s0, { kind: 'move', from: c, idx, to });
+    if (next && next.cols[c]!.length > 0 && rankTargets(next, c, next.cols[c]!.length - 1).length > 0) spot = { code: s0.cols[c]![idx]! };
+  }
+  expect(spot, 'this deal has such a spot').not.toBeNull();
+  await open(page);
+  await dealt(page);
+  const box = await settled(page.getByTestId(`card-${spot!.code}`));
+  const x = box.x + 10;
+  const y = box.y + 10;
+  await page.touchscreen.tap(x, y);
+  await page.waitForTimeout(330);
+  await page.touchscreen.tap(x, y);
+  await page.waitForTimeout(700);
+  await expect(moves(page)).toHaveText('1');
+});
+
+test('only the newest deal frees the deal lock: a third tap while the second row still flies deals nothing', async ({ page }) => {
+  test.setTimeout(60_000);
+  await createProfile(page, uniqueName('Sl'));
+  await open(page);
+  await dealt(page);
+  const tap = async () => {
+    const b = (await page.getByTestId('slot-stock').boundingBox())!; // the pile that is next moves a little with every deal
+    await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+  };
+  const t0 = Date.now();
+  const at = (ms: number) => page.waitForTimeout(Math.max(0, ms - (Date.now() - t0)));
+  await tap();
+  await at(1000); // the first row has landed (about 0.7 s); its 1.5 s backstop is still pending
+  await tap();
+  await at(1580); // the second row is still flying (until about 1.7 s) and the first deal's backstop has just fired
+  await tap();
+  await page.waitForTimeout(1500);
+  await expect(page.getByTestId('sp-deals')).toHaveText('3 deals left');
+  await expect(moves(page)).toHaveText('2');
+});
+
+test('dealing a row keeps the dimming of each column until its dealt card has landed (no grey cards with nothing on top)', async ({ page }) => {
+  test.setTimeout(60_000);
+  const id = await createProfile(page, uniqueName('Sd'));
+  // ten columns that each end in a lone card: movable (not dimmed) now, and one deal is left
+  const st = craft(puzzle, Array.from({ length: COLS }, (_, c) => ({ values: [3 + (c % 5)] })), 1);
+  const next = play(puzzle.stock, st, { kind: 'deal' })!;
+  // the card in the last column is dimmed once the deal has landed (the dealt card does not continue its run)
+  const seven = st.cols[COLS - 1]!.at(-1)!;
+  const col9After = next.cols[COLS - 1]!;
+  expect(col9After.length).toBe(st.cols[COLS - 1]!.length + 1);
+  const dimAfter = topRunLen(col9After, next.down[COLS - 1]!) === 1; // only the dealt card is movable: the card under it is dimmed
+  test.skip(!dimAfter, 'the dealt card happens to continue the run in this deal');
+  await openState(page, id, V, SEED, st);
+  await drawStock(page);
+  await page.waitForTimeout(120); // the last column's card is dealt about 0.4 s after the tap
+  expect(await page.getByTestId(`card-${seven}`).evaluate((e) => e.classList.contains('dim')), 'still not dimmed while nothing covers it').toBe(false);
+  await page.waitForTimeout(1200);
+  expect(await page.getByTestId(`card-${seven}`).evaluate((e) => e.classList.contains('dim')), 'dimmed once the dealt card is on it').toBe(true);
+});
+
+test('the dead-end notice fits a 360 px phone, has a way to a new deal, and its close button can be reached', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 360, height: 640 });
+  const id = await createProfile(page, uniqueName('Sw3'));
+  const codes = [...puzzle.cols.flat(), ...puzzle.stock];
+  const tops = codes.filter((c) => (c % 13) % 2 === 0).slice(0, COLS);
+  const rest = codes.filter((c) => !tops.includes(c));
+  const cols: number[][] = tops.map(() => []);
+  rest.forEach((c, i) => cols[i % COLS]!.push(c));
+  cols.forEach((col, i) => col.push(tops[i]!));
+  const dead: SpiderState = { cols, down: cols.map((c) => c.length - 1), stock: 0, found: [], moves: 7, hints: 0, undo: [] };
+  await putSpiderSave(page, id, V, SEED, dead);
+  await open(page);
+  const stuck = page.getByTestId('sp-stuck');
+  await expect(stuck).toBeVisible({ timeout: 8000 });
+  const sb = (await stuck.boundingBox())!;
+  expect(sb.x).toBeGreaterThanOrEqual(0);
+  expect(sb.x + sb.width).toBeLessThanOrEqual(360);
+  for (const t of ['sp-stuck-undo', 'sp-stuck-restart', 'sp-stuck-new', 'sp-stuck-close']) {
+    const b = (await page.getByTestId(t).boundingBox())!;
+    expect(b.x, t).toBeGreaterThanOrEqual(sb.x - 0.5);
+    expect(b.x + b.width, `${t} inside the notice`).toBeLessThanOrEqual(sb.x + sb.width + 0.5);
+    expect(b.y + b.height, `${t} inside the notice`).toBeLessThanOrEqual(sb.y + sb.height + 0.5);
+    expect(b.height, t).toBeGreaterThanOrEqual(36);
+  }
+  await page.getByTestId('sp-stuck-close').click();
+  await expect(stuck).toHaveCount(0);
+  // a new deal is one tap away from the notice itself
+  await page.goto(`/play/spider?seed=${SEED}&v=${V}`);
+  await expect(page.getByTestId('sp-stuck')).toBeVisible({ timeout: 8000 });
+  await page.getByTestId('sp-stuck-new').click();
+  await expect(page).not.toHaveURL(new RegExp(`seed=${SEED}(&|$)`));
+  await expect(page.getByTestId('sp-board')).toBeVisible();
 });

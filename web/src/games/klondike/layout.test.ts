@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { dealFrom } from '../../../../games/klondike/deal';
 import { initialKState, options } from '../../../../games/klondike/rules';
 import type { KState } from '../../../../games/klondike/rules';
+import { faceLayout } from '../../lib/cards/faceLayout';
 import { MAX_CW, indexBand, pickZone } from '../../lib/cards/geometry';
-import { cardViews, dropZones, geometry, landing, slotViews, steps } from './layout';
+import { CLASSIC_FU_FRAC, cardViews, dropZones, geometry, landing, slotViews, steps, wasteStepX } from './layout';
 import type { Geo } from './layout';
 
 // Table sizes (px) the game area gets: the felt itself, header and buttons already taken off.
@@ -56,10 +57,11 @@ describe('klondike layout', () => {
     expect(c6[1]!.y - c6[0]!.y).toBe(steps(g, 6, 1).fd);
   });
 
-  it.each(TABLES.filter(([, w, h]) => w >= 360 && h >= 317))('%s: the tallest column (6 down, 13 up) shows every index whole: the face-up step is at least the index band', (_n, w, h) => {
+  it.each(TABLES.filter(([, w, h]) => w >= 360 && h >= 317))('%s: the tallest column (6 down, 13 up) shows every index whole: the face-up step is at least the index band (85% of it on the classic table, which sizes its card for that)', (_n, w, h) => {
     const g = geometry(w, h);
     const pos = cardViews(tall(), 1, g);
-    for (let i = 6; i < 18; i++) expect(pos[i + 1]!.y - pos[i]!.y, `strip ${i}`).toBeGreaterThanOrEqual(indexBand(g.cw));
+    const least = g.mode === 'classic' ? Math.round(indexBand(g.cw) * CLASSIC_FU_FRAC) : indexBand(g.cw);
+    for (let i = 6; i < 18; i++) expect(pos[i + 1]!.y - pos[i]!.y, `strip ${i}`).toBeGreaterThanOrEqual(least);
     for (let i = 0; i < 6; i++) expect(pos[i + 1]!.y - pos[i]!.y, `down strip ${i}`).toBeGreaterThanOrEqual(4);
   });
 
@@ -100,12 +102,12 @@ describe('klondike layout', () => {
   });
 
   it('card sizes follow the readable-column rule: the reference column fits with its index band showing', () => {
-    // widths agreed with the engine (geometry.test.ts): 390x690 -> 50, 1280x640 -> 88, 1920x900 -> 141, 780x346 side -> 61, 1024x600 -> 82
+    // widths agreed with the engine (geometry.test.ts): 390x690 -> 50, 1280x640 -> 94 on the classic table (88 at the whole band), 1920x900 -> 150 (141 at the whole band), 780x346 side -> 61, 1024x600 -> 91 (82 at the whole band)
     expect(geometry(390, 690).cw).toBe(50);
-    expect(geometry(1280, 640).cw).toBe(88);
-    expect(geometry(1920, 900).cw).toBe(141);
+    expect(geometry(1280, 640).cw).toBe(94);
+    expect(geometry(1920, 900).cw).toBe(150);
     expect(geometry(780, 346).cw).toBe(61);
-    expect(geometry(1024, 600).cw).toBe(82);
+    expect(geometry(1024, 600).cw).toBe(91);
   });
 
   it('cards keep growing with a big window, up to MAX_CW', () => {
@@ -240,5 +242,35 @@ describe('klondike drop zones', () => {
       const s2: KState = { ...s, tab: s.tab.map((c) => c.slice()) };
       expect(s2.tab.length).toBe(7);
     }
+  });
+});
+
+describe('klondike waste fan and table choices', () => {
+  const WIDE: [string, number, number][] = [['phone 360x560', 360, 560], ['phone 390x650', 390, 650], ['tablet 768x860', 768, 860], ['laptop 1024x560', 1024, 560], ['desktop 1280x665', 1280, 665], ['full HD 1920x900', 1920, 900]];
+
+  it.each(WIDE)('%s: the Draw 3 waste fan shows the whole index of a 10 under the top card (and stays clear of the foundations)', (_n, w, h) => {
+    const g = geometry(w, h);
+    expect(g.mode).toBe('classic');
+    const tenIndex = faceLayout(g.cw, 9).indexBox.w;
+    // at most a pixel or two of the suit hidden where the columns leave no room for more
+    expect(g.wasteStep.x).toBeGreaterThanOrEqual(Math.floor(tenIndex) - 1);
+    expect(g.waste.x + g.cw + 2 * g.wasteStep.x).toBeLessThan(g.found[0]!.x);
+    expect(wasteStepX(g.cw, g.gap)).toBe(g.wasteStep.x);
+  });
+
+  it('a mouse-driven window keeps the classic table however short it is; only a phone on its side (or a tiny table) turns sideways', () => {
+    expect(geometry(1366, 436, 0, false).mode).toBe('classic');
+    expect(geometry(1280, 465, 0, false).mode).toBe('classic');
+    expect(geometry(844, 346, 0, true).mode).toBe('side');
+    expect(geometry(1366, 436).mode).toBe('side'); // the default asks the table alone
+    expect(geometry(1280, 340, 0, false).mode).toBe('side'); // too short for any readable classic table
+  });
+
+  it('the kings on the foundations stay when the table celebrates', () => {
+    const g = geometry(390, 650);
+    const done = { ...initialKState(dealFrom(7, 1)), found: [13, 13, 13, 13], tab: [[], [], [], [], [], [], []], down: [0, 0, 0, 0, 0, 0, 0], stock: [], waste: [] };
+    const views = cardViews(done, 1, g).filter(Boolean);
+    expect(views.filter((v) => v.stays).map((v) => v.rank)).toEqual([12, 12, 12, 12]);
+    expect(views.filter((v) => v.stays)).toHaveLength(4);
   });
 });

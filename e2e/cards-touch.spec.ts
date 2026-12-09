@@ -120,3 +120,32 @@ test('after the deal-in, a drag let go on nothing is home again within 450 ms (n
   await expect.poll(async () => Math.abs(((await loc.boundingBox())!.y) - home.y), { timeout: 450, intervals: [30] }).toBeLessThan(2);
   await cdp.detach();
 });
+
+for (const rest of [
+  { name: 'the felt', x: 195, y: 700 },
+  { name: 'the header', x: 150, y: 25 },
+  { name: 'the button bar', x: 195, y: 790 },
+]) {
+  test(`a finger resting on ${rest.name} does not stop a second finger from tapping the stock`, async ({ page }) => {
+    await open(page);
+    const cdp = await page.context().newCDPSession(page);
+    const b = (await page.getByTestId('slot-stock').boundingBox())!;
+    const tap = { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+    const held = { x: rest.x, y: rest.y, id: 5 };
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [held] });
+    await page.waitForTimeout(150);
+    // a second finger: not the primary pointer, and still a tap
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [held, { ...tap, id: 6 }] });
+    await page.waitForTimeout(60);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [{ ...tap, id: 6 }] }); // the second finger lifts: that is the tap
+    await expect(page.getByTestId('kl-status')).toContainText('Stock 23 · Waste 1');
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [held] });
+    await page.waitForTimeout(150);
+    // and the resting finger leaving does not leave the table stuck either
+    await arrived(page.getByTestId('kl-board'));
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...tap, id: 7 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(page.getByTestId('kl-status')).toContainText('Stock 22 · Waste 2');
+    await cdp.detach();
+  });
+}

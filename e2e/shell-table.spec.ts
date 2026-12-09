@@ -118,9 +118,18 @@ test.describe('header with a notch on the side', () => {
     await page.goto(`/play/klondike?seed=${LONG_SEED}&v=draw3`);
     await expect(page.getByTestId('result-bar')).toBeVisible();
     await page.keyboard.press('Escape');
-    const insets = await page.evaluate(() => getComputedStyle(document.getElementById('app')!).paddingLeft);
-    expect(insets).toBe('59px');
+    // a table game runs its felt to the screen edges (no cream strips); the header, the rail and the cards keep to the safe area themselves
+    const app = await page.evaluate(() => {
+      const cs = getComputedStyle(document.getElementById('app')!);
+      return { l: cs.paddingLeft, r: cs.paddingRight };
+    });
+    expect(app.l).toBe('0px');
+    expect(app.r).toBe('0px');
+    const felt = (await page.getByTestId('kl-board').boundingBox())!;
+    expect(felt.x).toBeLessThanOrEqual(0.5);
     await expectOneRow(page, 852, 59);
+    const first = (await page.locator('[data-slot]').first().boundingBox())!;
+    expect(first.x, 'the table keeps its places off the notch').toBeGreaterThanOrEqual(59 - 0.5);
     const info = (await page.getByTestId('shell-info').boundingBox())!;
     expect(info.x + info.width).toBeLessThanOrEqual(852 - 59 + 0.5);
   });

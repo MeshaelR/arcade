@@ -10,7 +10,8 @@
                               delay? (ms before this card's next move starts: a staggered deal; ONE-SHOT, see types.ts),
                               dur? (ms this card's next glide takes), hl? 'src'|'dst'|'cursor'|'bad',
                               dim? (a veil on the face and the default cursor: cannot be picked up),
-                              covered? (hidden under another card of a stacked pile: no shadow) }
+                              covered? (under another card of a stacked pile: no shadow, and hidden from screen readers, so a
+                              pile reads as its top card), still? (does nothing when pressed: the default cursor) }
                             ids are stable integers; the table orders its DOM by id and never re-orders it.
     slots      SlotView[]   { key, x, y, kind 'empty'|'foundation'|'stock', suit?, label?, badge?, recycle?, hl?, warn? }:
                             outlined places, tappable (onslot). stock draws a recycle arrow unless recycle === false; any
@@ -30,12 +31,16 @@
                released within a few px of the pressed target; a lifted card whose whole gesture stayed within 14 px of its
                start and under 350 ms is a tap too (ontap, not ondrop). The card lifts at 10 px (touch) / 4 px (mouse).
     onlift(ids) a drag began (haptics).
-    bind:width / bind:height  the table's pixel size (the game lays out from it). testid, label.
+    bind:width / bind:height  the size of the table's SAFE area in px (the game lays out from it): the felt itself runs to every
+               edge of the screen, and the cards, places and the game's own children sit inside the frame the left and right
+               safe-area insets leave (--sal, --sar), so on a phone on its side no card goes under the notch.
+    bind:inset  the bottom safe-area inset in px (--sab), for a game whose table reaches the bottom of the screen. testid, label.
   METHODS (bind:this)
     shake(ids)         a short horizontal shake of those cards
     settled()          Promise<void>: resolves when no glide or flip is pending (immediately under prefers-reduced-motion). It
                        awaits Svelte's tick first, so call it right after update(): it sees the move just made.
-    celebrate(delay?)  the win: waits for every flight to settle, then cards leave their piles one by one (top card first),
+    celebrate(delay?)  the win: waits for every flight to settle, then cards (all but those a game marks `stays`: the kings on the
+                       foundations, so the result opens over a finished table) leave their piles one by one (top card first),
                        fall, bounce and leave sideways; CELEBRATE_MS in all (about 2.4 s) after `delay`. Returns the
                        milliseconds that will take (not counting the wait for the last flight; 0 when skipped for
                        prefers-reduced-motion). Survives a resize or a turn of the phone meanwhile. Input is ignored; the
@@ -73,6 +78,7 @@
     label?: string;
     width?: number;
     height?: number;
+    inset?: number;
     /** Anything the game wants drawn inside the table, above the cards (rarely needed). */
     children?: Snippet;
   }
@@ -93,6 +99,7 @@
     label = 'Card table',
     width = $bindable(0),
     height = $bindable(0),
+    inset = $bindable(0),
     children,
   }: Props = $props();
 
@@ -103,6 +110,8 @@
   const SLACK = 60;
 
   let root = $state<HTMLDivElement>();
+  /** The safe area of the felt: the coordinates of cards, places and drops are measured from its corner. */
+  let frame = $state<HTMLDivElement>();
   const els = new Map<number, HTMLElement>();
   function reg(node: HTMLElement, id: number) {
     els.set(id, node);
@@ -335,17 +344,28 @@
   }
 
   function down(e: PointerEvent): void {
-    if (inputOff() || !e.isPrimary || !root) return;
+    if (inputOff() || !root || !frame) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if ((e.target as Element).closest('button, [data-noinput]')) return; // the game's own controls over the table
     if (press) {
-      // a pointerdown while a press is open means its release was lost: drop the stale press and carry on
+      // Every finger counts, not just the first one on the glass (a thumb resting on the felt, the header or the buttons
+      // makes the next touch non-primary): one press at a time, and a second finger is ignored while the first is held.
+      // A press whose pointer is no longer ours to release lost its pointerup: that one is stale, drop it and carry on.
+      let held = false;
+      if (press.pid !== e.pointerId) {
+        try {
+          held = root.hasPointerCapture(press.pid);
+        } catch {
+          held = false;
+        }
+      }
+      if (held) return;
       press = null;
       cancelDrag();
     }
     // What was pressed is decided from where the cards ARE (the declared positions), not from the DOM under the finger:
     // a card still flying away from a pile must not swallow the next tap on that pile (drawing from the stock fast).
-    const tr = root.getBoundingClientRect();
+    const tr = frame.getBoundingClientRect();
     const px = e.clientX - tr.left;
     const py = e.clientY - tr.top;
     let hit: CardView | null = null;
@@ -384,12 +404,12 @@
     const ids = p.ids!;
     const first = byId.get(ids[0]!);
     const el = els.get(ids[0]!);
-    if (!first || !el || !root) {
+    if (!first || !el || !frame) {
       p.ids = null; // cannot be lifted after all: it stays a tap
       return;
     }
     // Keep the exact grab offset even when the card is mid-flight: measure where it IS, not where it is going.
-    const tr = root.getBoundingClientRect();
+    const tr = frame.getBoundingClientRect();
     const r = el.getBoundingClientRect();
     p.baseX = r.left - tr.left - first.x;
     p.baseY = r.top - tr.top - first.y;
@@ -474,9 +494,9 @@
       return;
     }
     if (inputOff()) return;
-    if (!p.ids && root) {
+    if (!p.ids && frame) {
       // nothing to lift: it is a tap however far the finger travelled, as long as it ends on what was pressed
-      const tr = root.getBoundingClientRect();
+      const tr = frame.getBoundingClientRect();
       if (!insideWithSlop(e.clientX - tr.left, e.clientY - tr.top, p.target)) return;
     }
     if (p.id !== null) ontap?.(p.id);
@@ -563,8 +583,8 @@
   /** One card's fall from where the table declares it, on the table as it is NOW. */
   function fallOf(c: CardView, i: number, n: number, startDelay: number): Animation | null {
     const el = els.get(c.id);
-    if (!el || !root) return null;
-    const frames = fallFrames({ x0: c.x, y0: c.y, cw, ch, W: root.clientWidth, H: root.clientHeight, seed: c.id });
+    if (!el || !frame) return null;
+    const frames = fallFrames({ x0: c.x, y0: c.y, cw, ch, W: frame.clientWidth, H: frame.clientHeight, seed: c.id });
     return el.animate(
       frames.map((f) => ({ offset: f.offset, transform: `translate3d(${f.x.toFixed(1)}px, ${f.y.toFixed(1)}px, 0) rotate(${f.rot.toFixed(1)}deg)` })),
       { duration: FALL_MS, delay: startDelay + (n > 1 ? (i * LAUNCH_MS) / (n - 1) : 0), easing: 'linear', fill: 'forwards' },
@@ -593,8 +613,9 @@
   }
 
   function startShow(startDelay: number): void {
-    if (!root) return;
-    const list = untrack(() => ordered);
+    if (!frame) return;
+    // a card the game marks `stays` (the kings on the foundations) never leaves: the finished table is still there behind the result
+    const list = untrack(() => ordered).filter((c) => !c.stays);
     // kings first, then queens ...; within a rank by pile then id: the same order every time
     const seq = [...list].sort((a, b) => b.rank - a.rank || (a.pile < b.pile ? -1 : a.pile > b.pile ? 1 : 0) || a.id - b.id);
     const order = new Map<number, number>();
@@ -613,7 +634,7 @@
   }
 
   export function celebrate(startDelay = 0): number {
-    if (celebrating || reduced() || !root) return 0;
+    if (celebrating || reduced() || !frame) return 0;
     celebrating = true; // input is off at once
     cancelDrag();
     press = null;
@@ -642,7 +663,7 @@
   const zOf = (c: CardView, lifted: boolean, fly: boolean): number => {
     const co = celebOrder;
     // the next card to leave is on top: each pile shows its real top card and loses cards from the top
-    if (co) return CELEB_Z + (co.size - 1 - (co.get(c.id) ?? 0));
+    if (co) return c.stays ? CELEB_Z + co.size : CELEB_Z + (co.size - 1 - (co.get(c.id) ?? 0));
     if (lifted) return LIFT_Z + c.z;
     const h = held.get(c.id);
     if (h !== undefined) return h; // still waiting for its own delay: it has not left yet
@@ -654,12 +675,11 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div
   bind:this={root}
-  bind:clientWidth={width}
-  bind:clientHeight={height}
   class="table play-surface"
   class:instant
   class:dragging={!!dragIds}
   class:celebrating
+  class:locked={locked || celebrating}
   data-deck={settings.deck}
   data-testid={testid}
   role="application"
@@ -678,6 +698,8 @@
   oncontextmenu={(e) => e.preventDefault()}
   ondragstart={(e) => e.preventDefault()}
 >
+  <div class="inset-probe" aria-hidden="true" bind:clientHeight={inset}></div>
+  <div class="frame" bind:this={frame} bind:clientWidth={width} bind:clientHeight={height}>
   <CardSprite />
 
   {#each slots as s (s.key)}
@@ -720,6 +742,7 @@
       class:lifted
       class:covered={c.covered}
       class:dim={c.dim}
+      class:still={c.still}
       class:flipping={turning}
       class:moving={lifted || fly}
       use:reg={c.id}
@@ -734,6 +757,7 @@
       data-up={c.up ? '1' : '0'}
       data-card={c.up ? `${c.rank}-${c.suit}` : undefined}
       role="img"
+      aria-hidden={c.covered ? 'true' : undefined}
       aria-label={c.up ? cardName(c.rank, c.suit) : 'Face-down card'}
     >
       <div class="lift">
@@ -750,6 +774,7 @@
   {/each}
 
   {@render children?.()}
+  </div>
 </div>
 
 <style>
@@ -800,6 +825,33 @@
   }
   .table.dragging {
     cursor: grabbing;
+  }
+  /*
+    The safe area: the left and right insets of a phone on its side keep the cards off the notch while the felt still runs to
+    the edge. The right inset is the game's rail's business when the buttons stand beside the table (a phone on its side: the
+    same media query as the shell's and both games' rails), because then the table does not touch the right edge of the screen.
+  */
+  .frame {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--sal, 0px);
+    right: var(--sar, 0px);
+  }
+  @media (orientation: landscape) and (max-height: 480px) and (min-aspect-ratio: 3/2) {
+    .frame {
+      right: 0;
+    }
+  }
+  /* its own height, so the resize observer sees the inset change when the phone turns */
+  .inset-probe {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1px;
+    height: var(--sab, 0px);
+    visibility: hidden;
+    pointer-events: none;
   }
 
   /* ---- places ---- */
@@ -970,8 +1022,14 @@
     box-shadow: none;
   }
   /* a face that cannot be picked up: a light veil over the paper, nothing moves */
-  .card.dim {
+  .card.dim,
+  .card.still,
+  .table.locked .card,
+  .table.locked .slot.stock {
     cursor: default;
+  }
+  .table.dragging .card {
+    cursor: grabbing;
   }
   .card.dim .front::after {
     content: '';

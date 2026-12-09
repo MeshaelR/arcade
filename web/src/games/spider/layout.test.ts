@@ -3,7 +3,7 @@ import { dealFor } from '../../../../games/spider/deal';
 import { COLS, DEALS, RUN, canMove, canProgress, hasAnyMove, initialState, nextRow, play, topRunLen } from '../../../../games/spider/rules';
 import type { Action, Board, SpiderState } from '../../../../games/spider/rules';
 import { FU_FLOOR, MAX_CW, fanSteps, indexBand, pickZone } from '../../lib/cards/geometry';
-import { PLACES, REF_DOWN, REF_UP, arrangements, cardViews, dropZones, geometry, landing, slotOfChunk, slotViews, steps, stockPlace } from './layout';
+import { PLACES, REF_DOWN, REF_UP, DIM_FRAC, arrangements, cardViews, colSteps, columnYs, dropZones, geometry, landing, slotOfChunk, slotViews, steps, stockPlace } from './layout';
 import type { Geo } from './layout';
 import { dealDelays, interimBoard, introDelays, landMs, runDelays, uncovered } from './motion';
 
@@ -415,5 +415,58 @@ describe('spider: no moves left', () => {
     expect(hasAnyMove(dead)).toBe(false);
     // give the same table one deal to make, and there is a move again
     expect(hasAnyMove({ ...dead, stock: 1 })).toBe(true);
+  });
+});
+
+describe('spider very long columns', () => {
+  // one face-down card, 31 face-up cards of which only the last two are a movable run (the rest is a jumble nobody can pick up)
+  const long = (): number[] => {
+    const jumble = Array.from({ length: 30 }, (_, i) => ((i * 5) % 13) + 13 * (i % 2));
+    return [26, ...jumble.map((c) => c + 0), 40, 39].filter((c, i, a) => a.indexOf(c) === i);
+  };
+  const LONG_TABLES: [string, number, number][] = [
+    ['landscape phone 844x330', 844, 330],
+    ['landscape phone 667x300', 667, 300],
+    ['laptop 1280x560', 1280, 560],
+    ['tablet 1024x600', 1024, 600],
+  ];
+
+  it.each(LONG_TABLES)('%s: the dimmed cards give way and the movable run keeps its whole index band', (_n, w, h) => {
+    const g = geometry(w, h);
+    const col = long();
+    const nd = 1;
+    const run = topRunLen(col, nd);
+    const s = colSteps(g, nd, col.length - nd, run);
+    const band = indexBand(g.cw);
+    const evenFu = steps(g, nd, col.length - nd).fu;
+    // the even squeeze would cut into the index here: that is the case the uneven one is for
+    expect(evenFu).toBeLessThan(band);
+    expect(s.run).toBeGreaterThan(evenFu);
+    expect(s.run).toBeLessThanOrEqual(band);
+    expect(s.dim).toBeLessThanOrEqual(s.run);
+    // the dimmed cards (nobody can pick them up) give way, but not to a sliver
+    expect(s.dim).toBeGreaterThanOrEqual(Math.ceil(band * DIM_FRAC));
+    const ys = columnYs(g, col, nd);
+    expect(ys[ys.length - 1]! + g.ch).toBeLessThanOrEqual(g.bottom + 0.01);
+    // the cards of the run are spaced by the run's step
+    for (let i = col.length - run; i < col.length - 1; i++) expect(ys[i + 1]! - ys[i]!).toBe(s.run);
+  });
+
+  it('a column that the even squeeze already shows whole is laid out evenly, as before', () => {
+    const g = geometry(390, 690);
+    const col = [10, 11, 12, 13, 14, 15];
+    const s = colSteps(g, 2, 4, topRunLen(col, 2));
+    expect(s.dim).toBe(s.run);
+    expect(s.dim).toBe(steps(g, 2, 4).fu);
+  });
+
+  it('a dropped run lands where the column, laid out with it, puts its first card', () => {
+    const g = geometry(844, 330);
+    const col = long().slice(0, 28);
+    const cols: number[][] = [col, [col.at(-1)! + 0], ...Array.from({ length: COLS - 2 }, () => [] as number[])];
+    const b: Board = { cols: cols.map((c) => c.slice()), down: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0], stock: 0, found: [] };
+    const moved = [99];
+    const at = landing(b, 0, 1, g, moved);
+    expect(at.y).toBe(columnYs(g, [...col, ...moved], 1)[col.length]);
   });
 });

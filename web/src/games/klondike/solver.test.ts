@@ -4,7 +4,7 @@ import { HintPlanner } from '../../../../games/klondike/hint';
 import { initialKState, play } from '../../../../games/klondike/rules';
 import { answer } from './solverCore';
 import { createSolver } from './solverClient';
-import { FRESH_FACE_MS, drawLockMs, flippedCards, preferHint, tooFresh } from './taps';
+import { DOUBLE_TAP_MS, FRESH_FACE_MS, RECYCLE_GUARD_MS, doubleTapTail, flippedCards, preferHint, stockTapRefused, tooFresh } from './taps';
 import { options } from '../../../../games/klondike/rules';
 import type { Option } from '../../../../games/klondike/rules';
 
@@ -108,9 +108,23 @@ describe('taps', () => {
     expect(tooFresh(1000, 1000 + FRESH_FACE_MS)).toBe(false);
   });
 
-  it('the stock stays shut while the last draw is flying, and not at all under reduced motion', () => {
-    expect(drawLockMs(140, 200, false)).toBe(340);
-    expect(drawLockMs(0, 200, false)).toBe(200);
-    expect(drawLockMs(140, 200, true)).toBe(0);
+  it('no stock tap that draws is ever refused, however fast; only a recycle right after a draw is held back', () => {
+    // six taps 120 ms apart on a stock of 24: every one draws
+    for (let i = 0; i < 6; i++) expect(stockTapRefused(24 - 3 * i, 1000 + i * 120 - 120, 1000 + i * 120, false)).toBe(false);
+    // the tap after the last card: held back for RECYCLE_GUARD_MS, then it turns the waste over
+    expect(stockTapRefused(0, 1000, 1000 + RECYCLE_GUARD_MS - 1, false)).toBe(true);
+    expect(stockTapRefused(0, 1000, 1000 + RECYCLE_GUARD_MS, false)).toBe(false);
+    // a draw straight after a recycle needs no guard at all (the stock has cards again), and reduced motion has none either
+    expect(stockTapRefused(24, 1000, 1001, false)).toBe(false);
+    expect(stockTapRefused(0, 1000, 1001, true)).toBe(false);
+  });
+
+  it('a second tap on the pile the last tap played from is the tail of a double tap', () => {
+    const taken = { pile: 't3', at: 1000 };
+    expect(doubleTapTail(null, 't3', 1001)).toBe(false);
+    expect(doubleTapTail(taken, 't3', 1000 + DOUBLE_TAP_MS - 1)).toBe(true);
+    expect(doubleTapTail(taken, 't3', 1000 + DOUBLE_TAP_MS)).toBe(false);
+    expect(doubleTapTail(taken, 't4', 1001)).toBe(false); // fast play on another pile still works
+    expect(doubleTapTail({ pile: 'waste', at: 1000 }, 'waste', 1100)).toBe(true);
   });
 });

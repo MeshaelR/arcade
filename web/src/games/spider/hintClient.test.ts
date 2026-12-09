@@ -19,6 +19,9 @@ class FakeWorker implements WorkerLike {
   reply(id: number, action: Action | null): void {
     this.onmessage?.({ data: { t: 'hint', id, action } });
   }
+  replyProgress(id: number, live: boolean | null): void {
+    this.onmessage?.({ data: { t: 'progress', id, live } });
+  }
 }
 
 const deal = dealFor(4242, 1);
@@ -89,5 +92,28 @@ describe('hint client', () => {
     expect(a).not.toBeNull();
     await tick();
     expect(await c.next(board)).not.toBeNull(); // and later presses keep working
+  });
+
+  it('asks the worker whether progress is still possible (the dead-end test never runs on the main thread), and drops an answer overtaken by a reset', async () => {
+    const w = new FakeWorker();
+    const c = createHintClient(deal.stock, () => w);
+    const p = c.progress(board);
+    const ask = w.sent.at(-1) as Extract<HintRequest, { t: 'progress' }>;
+    expect(ask.t).toBe('progress');
+    expect(Object.keys(ask.board).sort()).toEqual(['cols', 'down', 'found', 'stock']);
+    w.replyProgress(ask.id, false);
+    expect(await p).toBe(false);
+    const q = c.progress(board);
+    const ask2 = w.sent.at(-1) as Extract<HintRequest, { t: 'progress' }>;
+    c.reset();
+    w.replyProgress(ask2.id, true);
+    expect(await q).toBeUndefined();
+  });
+
+  it('works out progress on the main thread when there is no worker', async () => {
+    const c = createHintClient(deal.stock, () => {
+      throw new Error('no workers here');
+    });
+    expect(await c.progress(board)).toBe(true); // a fresh deal can always deal
   });
 });

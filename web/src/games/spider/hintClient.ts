@@ -7,8 +7,10 @@
  */
 import type { Action, Board } from '../../../../games/spider/rules';
 
-export type HintRequest = { t: 'init'; stock: number[] } | { t: 'reset' } | { t: 'next'; id: number; board: Pick<Board, 'cols' | 'down' | 'stock' | 'found'> };
-export type HintReply = { t: 'hint'; id: number; action: Action | null };
+type PlainBoard = Pick<Board, 'cols' | 'down' | 'stock' | 'found'>;
+export type HintRequest = { t: 'init'; stock: number[] } | { t: 'reset' } | { t: 'next'; id: number; board: PlainBoard } | { t: 'progress'; id: number; board: PlainBoard };
+/** `live` is canProgress' verdict: true, false, or null when the search gave up (unknown, to be treated as live). */
+export type HintReply = { t: 'hint'; id: number; action: Action | null } | { t: 'progress'; id: number; live: boolean | null };
 
 /** The part of a Worker the client uses, so a test can stand in for it. */
 export interface WorkerLike {
@@ -21,6 +23,11 @@ export interface WorkerLike {
 export interface HintClient {
   /** The action to suggest, null when there is none, undefined when the answer was overtaken. */
   next(board: Board): Promise<Action | null | undefined>;
+  /**
+   * Can the player still change anything by moves alone (the "no useful moves left" test)? true / false, or null when the
+   * search gave up. Run off the main thread; undefined when the answer was overtaken.
+   */
+  progress(board: Board): Promise<boolean | null | undefined>;
   reset(): void;
   dispose(): void;
   /** Where the search runs now (it falls back to the main thread when the worker breaks). */
@@ -43,7 +50,8 @@ export function createHintClient(stock: readonly number[], makeWorker: () => Wor
   let epoch = 0;
   let nextId = 1;
   let local: Promise<{ next(b: Board): Action | null; reset(): void }> | null = null;
-  const pending = new Map<number, { epoch: number; board: Board; resolve: (a: Action | null | undefined) => void }>();
+  type Answer = Action | boolean | null | undefined;
+  const pending = new Map<number, { epoch: number; board: Board; kind: 'hint' | 'progress'; resolve: (a: Answer) => void }>();
 
   const onMain = (board: Board, at: number): Promise<Action | null | undefined> => {
     local ??= loadHinter(stock);
@@ -51,6 +59,14 @@ export function createHintClient(stock: readonly number[], makeWorker: () => Wor
     return new Promise<void>((r) => setTimeout(r, 0))
       .then(() => local!)
       .then((h) => (at === epoch ? h.next(board) : undefined));
+  };
+  /** Without a worker the verdict is worked out here, with a smaller budget than the worker's (it must not freeze a drag). */
+  const MAIN_PROGRESS_CAP = 800;
+  const progressOnMain = async (board: Board, at: number): Promise<boolean | null | undefined> => {
+    await new Promise<void>((r) => setTimeout(r, 0));
+    if (at !== epoch) return undefined;
+    const { canProgress, hasAnyMove } = await import('../../../../games/spider/rules');
+    return hasAnyMove(board) ? canProgress(board, MAIN_PROGRESS_CAP) : false;
   };
 
   const fallBack = (): void => {
@@ -66,7 +82,10 @@ export function createHintClient(stock: readonly number[], makeWorker: () => Wor
     }
     const waiting = [...pending.values()];
     pending.clear();
-    for (const p of waiting) void onMain(p.board, p.epoch).then(p.resolve, () => p.resolve(null));
+    for (const p of waiting) {
+      if (p.kind === 'hint') void onMain(p.board, p.epoch).then(p.resolve, () => p.resolve(null));
+      else void progressOnMain(p.board, p.epoch).then(p.resolve, () => p.resolve(null));
+    }
   };
 
   try {
@@ -75,7 +94,7 @@ export function createHintClient(stock: readonly number[], makeWorker: () => Wor
       const p = pending.get(e.data.id);
       if (!p) return;
       pending.delete(e.data.id);
-      p.resolve(p.epoch === epoch ? e.data.action : undefined);
+      p.resolve(p.epoch !== epoch ? undefined : e.data.t === 'hint' ? e.data.action : e.data.live);
     };
     worker.onerror = fallBack;
     worker.postMessage({ t: 'init', stock: stock.slice() });
@@ -91,9 +110,21 @@ export function createHintClient(stock: readonly number[], makeWorker: () => Wor
       if (!worker) return onMain(board, epoch).catch(() => null);
       const id = nextId++;
       return new Promise((resolve) => {
-        pending.set(id, { epoch, board, resolve });
+        pending.set(id, { epoch, board, kind: 'hint', resolve: resolve as (a: Answer) => void });
         try {
           worker!.postMessage({ t: 'next', id, board: { cols: board.cols, down: board.down, stock: board.stock, found: board.found } });
+        } catch {
+          fallBack();
+        }
+      });
+    },
+    progress(board) {
+      if (!worker) return progressOnMain(board, epoch).catch(() => null);
+      const id = nextId++;
+      return new Promise((resolve) => {
+        pending.set(id, { epoch, board, kind: 'progress', resolve: resolve as (a: Answer) => void });
+        try {
+          worker!.postMessage({ t: 'progress', id, board: { cols: board.cols, down: board.down, stock: board.stock, found: board.found } });
         } catch {
           fallBack();
         }
