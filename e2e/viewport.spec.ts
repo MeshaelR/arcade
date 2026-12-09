@@ -46,6 +46,8 @@ test('game shell: fits the viewport with header and play area', async ({ page })
   for (const id of ['variant-select', 'copy-link']) expect((await page.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
   // the completion sheet fits too
   await page.getByTestId('stub-finish').click();
+  // the sheet rises 24 px while it opens (the app clips it); measure it once it has settled
+  await page.getByTestId('done-sheet').evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
   const sheet = (await page.getByTestId('done-sheet').boundingBox())!;
   expect(sheet.y).toBeGreaterThanOrEqual(0);
   expect(sheet.y + sheet.height).toBeLessThanOrEqual(height + 1);

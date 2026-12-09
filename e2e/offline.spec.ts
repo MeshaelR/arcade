@@ -48,3 +48,8 @@ test('offline: shell and a stub game open; a result queued offline reaches the b
     .toBe(true);
   await expect(page.getByTestId(`board-${name}-demo`)).toContainText('✓');
 });
+
+test('the manifest does not lock the orientation (landscape card play must work on an installed Android app)', async ({ request }) => {
+  const m = (await (await request.get('/manifest.webmanifest')).json()) as { orientation?: string };
+  expect(m.orientation).toBe('any');
+});

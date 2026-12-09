@@ -94,7 +94,7 @@ export default defineConfig({
         start_url: '/',
         scope: '/',
         display: 'standalone',
-        orientation: 'portrait',
+        orientation: 'any',
         theme_color: '#163c3a',
         background_color: '#163c3a',
         icons: [

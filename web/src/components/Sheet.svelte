@@ -40,7 +40,8 @@
     };
   });
   $effect(() => {
-    if (open) el?.focus();
+    // preventScroll: the sheet starts 24 px below the app box (the rise animation), and focusing it would scroll the whole app up to show it
+    if (open) el?.focus({ preventScroll: true });
   });
 
   function keydown(e: KeyboardEvent) {
@@ -112,6 +113,19 @@
   h2 {
     margin: 0 0 12px;
     font-size: 1.35rem;
+  }
+  /* a phone on its side: the sheet may use the whole height, so nothing opens below the fold (a card table's done sheet is 250-300 px) */
+  @media (orientation: landscape) and (max-height: 480px) and (min-aspect-ratio: 3/2) {
+    .sheet {
+      max-height: calc(100dvh - 8px);
+      padding-bottom: calc(12px + var(--sab));
+    }
+    .grab {
+      margin: 2px auto 6px;
+    }
+    h2 {
+      margin-bottom: 6px;
+    }
   }
   @keyframes rise {
     from {

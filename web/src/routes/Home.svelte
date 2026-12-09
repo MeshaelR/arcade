@@ -3,9 +3,11 @@
   import type { GameMeta } from '../../../games/core/types';
   import Avatar from '../components/Avatar.svelte';
   import AppHeader from '../components/AppHeader.svelte';
+  import { registry } from '../games/registry';
   import { board } from '../lib/board.svelte';
   import { fmtTime } from '../lib/format';
   import { profile } from '../lib/profile.svelte';
+  import { readSave } from '../lib/readSave';
   import { playHref } from '../lib/router';
   import { navigate } from '../lib/router.svelte';
   import { rollSeed } from '../lib/seed';
@@ -45,7 +47,43 @@
     })();
   });
 
-  const byKey = $derived(new Map(saves.map((s) => [s.key, s.payload])));
+  /**
+   * Saves of another genVersion that the game cannot read (no migrate, or it refuses the state) are not progress: the tile
+   * says Not started and the Continue row leaves them out, which is exactly what opening the puzzle will do (GameShell
+   * discards them). A save of the CURRENT genVersion needs no check, so this only loads a game's logic when its row differs.
+   * Until the check has run the row counts as readable, so the common case never flickers.
+   */
+  let unreadable = $state.raw<ReadonlySet<string>>(new Set());
+  const verdicts = new Map<string, boolean>(); // key@updatedAt@genVersion -> readable
+  $effect(() => {
+    const list = saves;
+    const todayKey = (g: string) => dailyKey(g, day);
+    void (async () => {
+      const bad = new Set<string>();
+      for (const { key, payload } of list) {
+        const game = key.split(':')[0]!;
+        const kind = key.split(':')[1];
+        const shown = key === todayKey(game) || kind === 'sandbox' || (kind === 'random' && !payload.done);
+        const entry = registry[game];
+        if (!shown || !entry) continue;
+        const id = `${key}@${payload.updatedAt}@${payload.genVersion}`;
+        let ok = verdicts.get(id);
+        if (ok === undefined) {
+          try {
+            const logic = (await entry.logic()).default;
+            ok = payload.genVersion === logic.genVersion || readSave(logic, logic.generate(payload.seed, payload.variant), payload, payload.variant) !== null;
+          } catch {
+            ok = false;
+          }
+          verdicts.set(id, ok);
+        }
+        if (!ok) bad.add(key);
+      }
+      if (bad.size !== unreadable.size || [...bad].some((k) => !unreadable.has(k))) unreadable = bad;
+    })();
+  });
+
+  const byKey = $derived(new Map(saves.filter((s) => !unreadable.has(s.key)).map((s) => [s.key, s.payload])));
   const mine = $derived(board.data?.players.find((p) => p.id === profile.current?.id));
 
   function status(g: GameMeta): { text: string; cls: string } {
@@ -76,7 +114,7 @@
   const cont = $derived.by(() => {
     const open = saves
       .map(({ key, payload }) => ({ key, payload, game: key.split(':')[0]!, kind: key.split(':')[1]! }))
-      .filter((s) => !s.payload.done && games.some((m) => m.id === s.game) && getMeta(s.game)?.kind === 'puzzle');
+      .filter((s) => !s.payload.done && !unreadable.has(s.key) && games.some((m) => m.id === s.game) && getMeta(s.game)?.kind === 'puzzle');
     const newest = (a: { payload: SavePayload }, b: { payload: SavePayload }) => touched(b.payload) - touched(a.payload);
     const dailies = open.filter((s) => s.key === dailyKey(s.game, day)).sort(newest);
     const cutoff = Date.now() - RANDOM_CHIP_MS;

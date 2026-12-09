@@ -1,3 +1,26 @@
+<script module lang="ts">
+  /**
+   * Saved rows the player was already told were discarded. The row stays in storage until the next move, so reopening the
+   * same puzzle (or reloading the app) must not toast again. Remembered on this device, newest 50.
+   */
+  const TOLD_KEY = 'arcade.discardTold';
+  function toldBefore(id: string): boolean {
+    try {
+      return (JSON.parse(localStorage.getItem(TOLD_KEY) ?? '[]') as string[]).includes(id);
+    } catch {
+      return false;
+    }
+  }
+  function remember(id: string): void {
+    try {
+      const list = (JSON.parse(localStorage.getItem(TOLD_KEY) ?? '[]') as string[]).filter((x) => x !== id);
+      localStorage.setItem(TOLD_KEY, JSON.stringify([...list, id].slice(-50)));
+    } catch {
+      /* private mode: the toast may repeat, nothing else */
+    }
+  }
+</script>
+
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import type { Component } from 'svelte';
@@ -7,6 +30,7 @@
   import { fmtTime } from '../lib/format';
   import { haptic } from '../lib/haptics';
   import type { Plan } from '../lib/plan';
+  import { readSave } from '../lib/readSave';
   import { playHref } from '../lib/router';
   import { goHome, navigate } from '../lib/router.svelte';
   import { rollSeed, uuid } from '../lib/seed';
@@ -55,8 +79,9 @@
   let doneOpen = $state(false);
   let hidden = $state(typeof document !== 'undefined' && document.hidden);
   /**
-   * A phone turned on its side (about 844 x 390): the boards would shrink to a dot matrix, and iOS ignores the manifest's
-   * orientation lock. The game stays mounted but hidden, the timer waits, and a notice asks for the phone to be turned back.
+   * A phone turned on its side (about 844 x 390): the boards would shrink to a dot matrix, and the
+   * manifest no longer locks orientation, so a phone does turn. The game stays mounted but hidden, the timer waits, and a notice
+   * asks for the phone to be turned back.
    * The aspect-ratio clause keeps a portrait phone whose on-screen keyboard shrinks the viewport out of this.
    */
   const SIDEWAYS = '(orientation: landscape) and (max-height: 480px) and (min-aspect-ratio: 3/2)';
@@ -120,18 +145,12 @@
     await session.saves.put(plan.key, payload());
   }
 
-  /** A saved row this game can read: right generation and variant, and a state its own code accepts. */
-  function usable(saved: SavePayload): boolean {
-    const l = logic;
-    if (!l || saved.genVersion !== l.genVersion || saved.variant !== plan.variant) return false;
-    try {
-      if (l.validate && !l.validate(puzzle, saved.state)) return false;
-      l.score(puzzle, saved.state);
-      if (!saved.done) l.isComplete(puzzle, saved.state);
-      return true;
-    } catch {
-      return false;
-    }
+  /**
+   * The saved row as this build can show it, or null. A row written under an older genVersion goes through the game's
+   * migrate() when it has one (see readSave); a row from a newer build, another variant or a state the game refuses is null.
+   */
+  function readable(saved: SavePayload): SavePayload | null {
+    return logic ? (readSave(logic, puzzle, saved, plan.variant)?.payload ?? null) : null;
   }
 
   function showDone(): void {
@@ -147,7 +166,17 @@
     doneOpen = true;
   }
 
-  function adopt(saved: SavePayload): void {
+  /**
+   * Take a readable save (already migrated, see readable) as the live state. A migrated row is NOT written back here:
+   * the stored row stays as it was until the player moves, because the higher genVersion would beat (merge.ts rule 1)
+   * whatever another device still on the old build writes in the meantime, and merely looking at a puzzle must not
+   * decide that. The first move writes the migrated state with the current genVersion and a fresh updatedAt, which
+   * is the normal last-write-wins path. A FINISHED migrated puzzle is written back at once (same updatedAt, same time,
+   * done and solved untouched): it is final, so nothing can still be lost to it, and without the write the finished
+   * row keeps its old genVersion, every later open migrates again, and a device on the old build could roll the
+   * tile back to an older unfinished copy.
+   */
+  function adopt(saved: SavePayload, migrated = false): void {
     gstate = saved.state;
     timer = new GameTimer(saved.elapsedMs);
     done = saved.done;
@@ -155,6 +184,15 @@
     lastMoveAt = saved.updatedAt;
     elapsed = timer.elapsed();
     if (done) showDone();
+    if (migrated && done && session) void session.saves.put(plan.key, payload());
+  }
+
+  /** Tell the player once per saved row that their progress could not be kept (not on every reopen of the same puzzle). */
+  function tellDiscarded(saved: SavePayload): void {
+    const id = `${plan.key}@${saved.updatedAt}`;
+    if (toldBefore(id)) return;
+    remember(id);
+    toast(saved.genVersion > (logic?.genVersion ?? 0) ? 'This puzzle was saved by a newer version of Arcade, so it starts over here' : 'This puzzle changed in an update, so it starts over');
   }
 
   async function load(): Promise<void> {
@@ -178,10 +216,12 @@
       }
       gstate = logic.initialState(puzzle);
       timer = new GameTimer(0);
-      if (saved && usable(saved)) {
-        adopt(saved);
+      const read = saved ? readSave(logic, puzzle, saved, plan.variant) : null;
+      if (saved && read) {
+        adopt(read.payload, read.migrated);
       } else if (saved) {
         console.warn('discarding an unreadable or outdated save for', plan.key);
+        tellDiscarded(saved);
       }
       elapsed = timer.elapsed();
       Comp = cm.default as Component<GameProps<unknown, unknown>>;
@@ -208,18 +248,22 @@
     const saved = await session.saves.get(plan.key);
     if (!saved || phase !== 'ready' || !logic) return;
     const mine = { updatedAt: lastMoveAt || EPOCH, done, genVersion: logic.genVersion, elapsedMs: timer.elapsed() };
+    // A row of an older genVersion competes AS WHAT IT BECOMES under migrate (the current genVersion): compared raw it
+    // would always lose to ours (merge.ts rule 1) and a device still on the old build could never hand its progress over.
+    const read = readable(saved);
+    if (!read) return;
     // A game that can merge (a sandbox whose saves only grow) never ignores the other device: fold its state into
     // ours, so the next move writes the union instead of overwriting what the other device did.
-    if (moved && logic.merge && !done && !saved.done && usable(saved)) {
-      const merged = logic.merge(puzzle, gstate, saved.state);
+    if (moved && logic.merge && !done && !saved.done) {
+      const merged = logic.merge(puzzle, gstate, read.state);
       if (JSON.stringify(merged) !== JSON.stringify(gstate)) gstate = merged;
       if (Date.parse(saved.updatedAt) > Date.parse(lastMoveAt)) lastMoveAt = saved.updatedAt;
       return;
     }
     // after a move of our own only a FINISHED copy from elsewhere overrides us (a finished daily is final)
     if (moved && !(saved.done && !done)) return;
-    if (!incomingWins(mine, saved) || !usable(saved)) return;
-    adopt(saved);
+    if (!incomingWins(mine, read)) return;
+    adopt(read, read !== saved);
   }
 
   function update(next: unknown): void {
@@ -374,7 +418,28 @@
   });
 </script>
 
-<div class="shell" class:table={tableLayout} data-game={plan.game} data-mode={mode} data-testid="game-shell">
+<!--
+  The result bar. A card table never changes the height of its stage when a game ends (the table would be re-laid out
+  mid-celebration), so for those the bar is just one chip inside the header row: no extra row, no clock repeated.
+  Every other game keeps the bar under the header.
+-->
+{#snippet resultBar()}
+  {#if done && phase === 'ready'}
+    {#if tableLayout}
+      <div class="result-chip" data-testid="result-bar">
+        <button type="button" class="chip" onclick={() => (doneOpen = true)} data-testid="show-result">{solved ? '✓ Solved' : 'Missed'}</button>
+      </div>
+    {:else}
+      <div class="sub result" data-testid="result-bar">
+        <span>{solved ? '✓ Solved' : 'Missed'} · {fmtTime(stats.timeMs)}</span>
+        <span class="spacer"></span>
+        <button type="button" class="chip" onclick={() => (doneOpen = true)} data-testid="show-result">Result</button>
+      </div>
+    {/if}
+  {/if}
+{/snippet}
+
+<div class="shell" class:table={tableLayout} class:finished={done} data-game={plan.game} data-mode={mode} data-testid="game-shell">
   <!-- one box for the header and its bars: transparent in portrait, one compact row for a table on its side -->
   <div class="top" data-testid="shell-top">
   <header class="hdr">
@@ -383,6 +448,7 @@
       <strong>{meta.icon} {meta.name}</strong>
       <small data-testid="shell-subtitle">{subtitle}</small>
     </div>
+    {#if tableLayout}{@render resultBar()}{/if}
     {#if mode !== 'sandbox'}<div class="time" data-testid="shell-timer" aria-label="Elapsed time">{fmtTime(elapsed)}</div>{/if}
     <IconButton label="Puzzle info" onclick={() => (infoOpen = true)} testid="shell-info">ⓘ</IconButton>
   </header>
@@ -399,13 +465,7 @@
       <button type="button" class="chip" onclick={copyLink} data-testid="copy-link">🔗 Copy link</button>
     </div>
   {/if}
-  {#if done && phase === 'ready'}
-    <div class="sub result" data-testid="result-bar">
-      <span>{solved ? '✓ Solved' : 'Missed'} · {fmtTime(stats.timeMs)}</span>
-      <span class="spacer"></span>
-      <button type="button" class="chip" onclick={() => (doneOpen = true)} data-testid="show-result">Result</button>
-    </div>
-  {/if}
+  {#if !tableLayout}{@render resultBar()}{/if}
   </div>
 
   <main class="stage" class:sideways aria-busy={phase === 'loading'}>
@@ -451,9 +511,9 @@
   <p class="blurb">
     {#if mode === 'daily'}Today's daily puzzle ({dayLabel(plan.day!)}). Everyone in the house gets the same one.{:else if mode === 'random'}Random puzzle #{plan.seed}. Share the link and the other player gets the same puzzle.{:else}One persistent sandbox. It saves as you go.{/if}
   </p>
-  <div class="actions">
+  <div class="actions" class:rowed={tableLayout}>
     {#if mode !== 'sandbox'}<button type="button" class="btn block" onclick={newRandom} data-testid="new-random">🎲 New random puzzle</button>{/if}
-    {#if mode === 'random'}<button type="button" class="btn block" onclick={copyLink}>🔗 Copy link</button>{/if}
+    {#if mode === 'random'}<button type="button" class="btn block" onclick={copyLink} data-testid="info-copy-link">🔗 Copy link</button>{/if}
     <button type="button" class="btn block" onclick={home}>Home</button>
   </div>
 </Sheet>
@@ -465,7 +525,7 @@
     <div><dt>Hints</dt><dd>{stats.hints}</dd></div>
   </dl>
   {#if mode === 'daily'}<p class="blurb">Your result is on the household board. Come back tomorrow for the next daily.</p>{/if}
-  <div class="actions">
+  <div class="actions" class:rowed={tableLayout}>
     <button type="button" class="btn primary block" onclick={share} data-testid="share">Share</button>
     {#if mode !== 'sandbox'}<button type="button" class="btn block" onclick={newRandom} data-testid="done-new-random">🎲 New random puzzle</button>{/if}
     <button type="button" class="btn block" onclick={home} data-testid="done-home">Home</button>
@@ -505,6 +565,12 @@
   }
   .title small {
     color: var(--muted);
+  }
+  /* a table's row keeps its height whatever the result chip takes: the subtitle gives way, it never wraps */
+  .shell.table .title small {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .time {
     font-variant-numeric: tabular-nums;
@@ -548,18 +614,26 @@
     background: var(--bg);
     font-weight: 600;
   }
+  /* the table's result chip lives in the header row (see resultBar): no box of its own */
+  .result-chip {
+    display: contents;
+  }
   /*
-   * A table game (the card games) on a phone turned on its side: header, random-puzzle bar and result bar become ONE row
-   * of 44 px, so the table keeps the height. Same media query as SIDEWAYS above. Portrait is untouched.
+   * A table game (the card games) on a small phone, upright or on its side: header, random-puzzle bar and result chip
+   * become ONE row, so the table keeps the height (upright 360x640: 52 px of chrome instead of 106 before the first move).
+   * The seed chip (the subtitle says it upright) and Copy link (the info sheet has it) stay out of the row. The same
+   * row serves a window up to 600 px wide and a phone turned on its side (same media query as SIDEWAYS above).
+   * Phone games and wider windows keep the header and the bar under it.
    */
-  @media (orientation: landscape) and (max-height: 480px) and (min-aspect-ratio: 3/2) {
+  @media (orientation: landscape) and (max-height: 480px) and (min-aspect-ratio: 3/2), (max-width: 600px) {
     .shell.table .top {
       flex: none;
       display: flex;
       align-items: center;
-      gap: 6px;
-      height: 44px;
-      padding: 0 6px;
+      gap: 2px;
+      min-height: 52px;
+      min-width: 0;
+      padding: calc(2px + var(--sat-hdr)) 6px 2px;
       overflow: hidden;
     }
     .shell.table .hdr,
@@ -568,42 +642,86 @@
     }
     .shell.table .title {
       order: 1;
-      flex: 0 1 auto;
-      flex-direction: row;
-      align-items: baseline;
-      gap: 8px;
+      min-width: 5.5em;
     }
-    /* the seed chip says it already */
-    .shell.table[data-mode='random'] .title small {
+    /* upright and finished there is no room for the variant picker as well as the title, and nothing to pick for */
+    .shell.table.finished select {
       display: none;
     }
-    .shell.table .title strong {
-      font-size: 1rem;
-    }
-    .shell.table .seed {
-      order: 2;
+    .shell.table .seed,
+    .shell.table [data-testid='copy-link'],
+    .shell.table .spacer {
+      display: none;
     }
     .shell.table select {
       order: 3;
-      min-height: 34px;
+      min-height: 36px;
+      max-width: 120px;
+      margin: 0 4px;
     }
-    .shell.table .sub.result > span:first-child {
+    .shell.table .result-chip .chip {
       order: 3;
-    }
-    .shell.table .spacer {
-      order: 4;
-    }
-    .shell.table .chip {
-      order: 5;
       min-height: 34px;
       padding: 0 10px;
       white-space: nowrap;
     }
     .shell.table .time {
       order: 6;
+      white-space: nowrap;
     }
     .shell.table .top :global([data-testid='shell-info']) {
       order: 7;
+    }
+  }
+  /* on its side the row is 44 px, and the title gives way before anything else does */
+  @media (orientation: landscape) and (max-height: 480px) and (min-aspect-ratio: 3/2) {
+    .shell.table .top {
+      height: 44px;
+      min-height: 0;
+      gap: 6px;
+      padding: 0 6px;
+    }
+    .shell.table .title {
+      flex: 0 1 auto;
+      flex-direction: row;
+      align-items: baseline;
+      gap: 8px;
+      min-width: 5.5em;
+    }
+    .shell.table .title strong {
+      font-size: 1rem;
+      flex: 0 1 auto;
+      min-width: 3em;
+    }
+    .shell.table .title small {
+      flex: 0 100 auto;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    /* the seed chip says it already */
+    .shell.table[data-mode='random'] .title small {
+      display: none;
+    }
+    .shell.table .seed {
+      display: block;
+      order: 2;
+      white-space: nowrap;
+    }
+    .shell.table select,
+    .shell.table.finished select {
+      display: inline-block;
+      margin: 0;
+      min-height: 34px;
+    }
+    /* the clock and the info button always end the row, with or without a bar to push them (a daily has none) */
+    .shell.table .time {
+      margin-left: auto;
+      padding: 0 4px;
+    }
+    .shell.table[data-mode='sandbox'] .top :global([data-testid='shell-info']) {
+      margin-left: auto;
     }
   }
   .stage {
@@ -675,5 +793,28 @@
     font-size: 1.4rem;
     font-weight: 800;
     font-variant-numeric: tabular-nums;
+  }
+  /* a table on its side has little height: the sheet's buttons stand in one row, and the stats are slimmer */
+  @media (orientation: landscape) and (max-height: 480px) and (min-aspect-ratio: 3/2) {
+    .actions.rowed {
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: 1fr;
+      margin-top: 4px;
+    }
+    .actions.rowed .btn {
+      padding: 0 8px;
+      line-height: 1.15;
+      text-align: center;
+    }
+    .stats {
+      margin-bottom: 8px;
+    }
+    .stats div {
+      padding: 6px 4px;
+    }
+    .blurb {
+      margin-bottom: 8px;
+    }
   }
 </style>

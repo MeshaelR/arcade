@@ -254,7 +254,7 @@ test('a saved state the game cannot read does not lock the puzzle', async ({ pag
     data: {
       player: id,
       updatedAt: new Date().toISOString(),
-      payload: { state: null, elapsedMs: 10, done: false, genVersion: 1, variant: 'a', seed: dailySeed('demo', today()) },
+      payload: { state: null, elapsedMs: 10, done: false, genVersion: 2, variant: 'a', seed: dailySeed('demo', today()) },
     },
   });
   expect(r.status()).toBe(200);

@@ -77,10 +77,10 @@ for (const t of TABLES) {
       await expect(page.getByTestId(t.board)).toBeVisible();
       const card = (await page.locator(t.faceUp).first().boundingBox())!;
       expect(card.width).toBeGreaterThanOrEqual(t.minCard);
-      // one row, at most 48 px, holding the title, the random-puzzle bar and the clock
+      // one row, at most 48 px, holding the title, the random-puzzle bar and the clock (Copy link lives in the info sheet: shell-table.spec.ts)
       const top = (await page.getByTestId('shell-top').boundingBox())!;
       expect(top.height).toBeLessThanOrEqual(48);
-      for (const id of ['shell-home', 'seed-chip', 'variant-select', 'copy-link', 'shell-timer', 'shell-info']) {
+      for (const id of ['shell-home', 'seed-chip', 'variant-select', 'shell-timer', 'shell-info']) {
         const b = (await page.getByTestId(id).boundingBox())!;
         expect(b.y, id).toBeGreaterThanOrEqual(top.y - 0.5);
         expect(b.y + b.height, id).toBeLessThanOrEqual(top.y + top.height + 0.5);
