@@ -60,7 +60,10 @@
    * The aspect-ratio clause keeps a portrait phone whose on-screen keyboard shrinks the viewport out of this.
    */
   const SIDEWAYS = '(orientation: landscape) and (max-height: 480px) and (min-aspect-ratio: 3/2)';
-  let sideways = $state(typeof matchMedia === 'function' && matchMedia(SIDEWAYS).matches);
+  let sidewaysRaw = $state(typeof matchMedia === 'function' && matchMedia(SIDEWAYS).matches);
+  /** Card tables are played with the phone on its side: no notice, and the timer keeps running. */
+  const tableLayout = meta.layout === 'table';
+  const sideways = $derived(sidewaysRaw && !tableLayout);
   let stats = $state({ timeMs: 0, moves: 0, hints: 0 });
 
   let logic: AnyLogic | null = null;
@@ -334,6 +337,8 @@
   });
 
   onMount(() => {
+    // the 520 px phone column is lifted while a table game is open (app.css)
+    if (tableLayout) document.documentElement.dataset.layout = 'table';
     void load();
     const tick = setInterval(() => {
       if (timer.running) elapsed = timer.elapsed();
@@ -350,11 +355,12 @@
       if (moved && !done) void persist();
     };
     const mq = matchMedia(SIDEWAYS);
-    const turned = () => (sideways = mq.matches);
+    const turned = () => (sidewaysRaw = mq.matches);
     mq.addEventListener('change', turned);
     document.addEventListener('visibilitychange', vis);
     window.addEventListener('pagehide', pagehide);
     return () => {
+      if (tableLayout) delete document.documentElement.dataset.layout;
       mq.removeEventListener('change', turned);
       clearInterval(tick);
       clearTimeout(doneTimer);
@@ -368,7 +374,9 @@
   });
 </script>
 
-<div class="shell" data-game={plan.game} data-mode={mode} data-testid="game-shell">
+<div class="shell" class:table={tableLayout} data-game={plan.game} data-mode={mode} data-testid="game-shell">
+  <!-- one box for the header and its bars: transparent in portrait, one compact row for a table on its side -->
+  <div class="top" data-testid="shell-top">
   <header class="hdr">
     <IconButton label="Home" onclick={home} testid="shell-home">←</IconButton>
     <div class="title">
@@ -398,6 +406,7 @@
       <button type="button" class="chip" onclick={() => (doneOpen = true)} data-testid="show-result">Result</button>
     </div>
   {/if}
+  </div>
 
   <main class="stage" class:sideways aria-busy={phase === 'loading'}>
     {#if sideways}
@@ -470,6 +479,9 @@
     display: flex;
     flex-direction: column;
   }
+  .top {
+    display: contents;
+  }
   .hdr {
     flex: none;
     display: flex;
@@ -535,6 +547,64 @@
     border: 1px solid var(--border);
     background: var(--bg);
     font-weight: 600;
+  }
+  /*
+   * A table game (the card games) on a phone turned on its side: header, random-puzzle bar and result bar become ONE row
+   * of 44 px, so the table keeps the height. Same media query as SIDEWAYS above. Portrait is untouched.
+   */
+  @media (orientation: landscape) and (max-height: 480px) and (min-aspect-ratio: 3/2) {
+    .shell.table .top {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      height: 44px;
+      padding: 0 6px;
+      overflow: hidden;
+    }
+    .shell.table .hdr,
+    .shell.table .sub {
+      display: contents;
+    }
+    .shell.table .title {
+      order: 1;
+      flex: 0 1 auto;
+      flex-direction: row;
+      align-items: baseline;
+      gap: 8px;
+    }
+    /* the seed chip says it already */
+    .shell.table[data-mode='random'] .title small {
+      display: none;
+    }
+    .shell.table .title strong {
+      font-size: 1rem;
+    }
+    .shell.table .seed {
+      order: 2;
+    }
+    .shell.table select {
+      order: 3;
+      min-height: 34px;
+    }
+    .shell.table .sub.result > span:first-child {
+      order: 3;
+    }
+    .shell.table .spacer {
+      order: 4;
+    }
+    .shell.table .chip {
+      order: 5;
+      min-height: 34px;
+      padding: 0 10px;
+      white-space: nowrap;
+    }
+    .shell.table .time {
+      order: 6;
+    }
+    .shell.table .top :global([data-testid='shell-info']) {
+      order: 7;
+    }
   }
   .stage {
     flex: 1;

@@ -145,6 +145,11 @@ body {
     box-shadow: 0 0 0 1px var(--border);
   }
 }
+/* A card game (meta.layout 'table') uses the whole window while it is open; GameShell sets the attribute. */
+html[data-layout='table'] #app {
+  max-width: none;
+  box-shadow: none;
+}
 
 button,
 input,

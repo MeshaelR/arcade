@@ -89,6 +89,9 @@
     left: 0;
     right: 0;
     bottom: 0;
+    /* on a wide window (a table game) the sheet stays a phone-width column in the middle */
+    max-width: 520px;
+    margin: 0 auto;
     z-index: 41;
     max-height: 85dvh;
     overflow-y: auto;

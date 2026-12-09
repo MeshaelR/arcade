@@ -2,9 +2,13 @@ export interface Settings {
   theme: 'system' | 'light' | 'dark';
   palette: 'default' | 'cb';
   haptics: boolean;
+  /** Synthesised card sounds (lib/sound.ts). */
+  sound: boolean;
+  /** 'four': clubs green and diamonds blue, for telling the suits apart at a glance. */
+  deck: 'classic' | 'four';
 }
 const KEY = 'arcade.settings';
-const DEFAULTS: Settings = { theme: 'system', palette: 'default', haptics: true };
+const DEFAULTS: Settings = { theme: 'system', palette: 'default', haptics: true, sound: true, deck: 'classic' };
 
 function load(): Settings {
   try {
@@ -32,7 +36,7 @@ export function applySettings(): void {
 export function updateSettings(patch: Partial<Settings>): void {
   Object.assign(settings, patch);
   try {
-    localStorage.setItem(KEY, JSON.stringify({ theme: settings.theme, palette: settings.palette, haptics: settings.haptics }));
+    localStorage.setItem(KEY, JSON.stringify({ theme: settings.theme, palette: settings.palette, haptics: settings.haptics, sound: settings.sound, deck: settings.deck }));
   } catch {
     /* storage blocked: setting lasts for this session */
   }

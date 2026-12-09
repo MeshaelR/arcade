@@ -13,6 +13,8 @@
     position: absolute;
     left: 0;
     right: 0;
+    max-width: 520px;
+    margin: 0 auto;
     /* Under the header, where no game keeps a control: the bottom is every game's action bar and keyboard. */
     top: calc(56px + var(--sat-hdr));
     z-index: 60;

@@ -3,113 +3,215 @@
   import type { GameProps } from '../../../../games/core/types';
   import { HintPlanner } from '../../../../games/klondike/hint';
   import type { HintTarget } from '../../../../games/klondike/hint';
-  import { K, allFaceUp, isRed, isWon, mv, options, play, rankOf, sourceCard, suitOf, undoLast } from '../../../../games/klondike/rules';
-  import type { Dest, KPuzzle, KState, Option, Source } from '../../../../games/klondike/rules';
+  import { restartState } from '../../../../games/klondike/restart';
+  import { K, allFaceUp, cardOf, isWon, mv, mvA, mvB, mvFlip, mvKind, mvN, options, play, suitOf, undoLast } from '../../../../games/klondike/rules';
+  import type { KPuzzle, KState, Option, Source } from '../../../../games/klondike/rules';
   import { solve } from '../../../../games/klondike/solver';
+  import Sheet from '../../components/Sheet.svelte';
+  import CardTable from '../../lib/cards/CardTable.svelte';
+  import type { CardView, DropZone, SlotView } from '../../lib/cards/types';
+  import { play as sfx, unlockSound } from '../../lib/sound';
   import { toast } from '../../lib/toast.svelte';
-  import { RANK_LABEL, SUIT_GLYPH, cardName, colX, geometry, layoutCards } from './layout';
-  import type { Pos } from './layout';
   import { ui } from '../../lib/ui.svelte';
+  import { cardViews, colOf, dropZones, geometry, slotViews } from './layout';
 
   let { puzzle, state: gs, update, ctx }: GameProps<KPuzzle, KState> = $props();
 
-  const CODES = Array.from({ length: 52 }, (_, i) => i);
   const draw = $derived(puzzle.draw);
 
   // ---- geometry -----------------------------------------------------------------------------------------
-  let boardW = $state(0);
-  let boardH = $state(0);
-  const geo = $derived(boardW > 0 && boardH > 0 ? geometry(boardW, boardH) : null);
-  const pos = $derived<Pos[]>(geo ? layoutCards(gs, draw, geo) : []);
+  let tw = $state(0);
+  let th = $state(0);
+  const geo = $derived(tw > 0 && th > 0 ? geometry(tw, th) : null);
+  /** A new table size (a resize, a turn of the phone) moves everything at once instead of gliding. */
+  const geoKey = $derived(`${tw}x${th}`);
+  let table = $state<ReturnType<typeof CardTable>>();
 
-  // ---- feedback gs -----------------------------------------------------------------------------------
-  let shake = $state(-1);
-  let flipped = $state.raw<Set<number>>(new Set());
-  let hint = $state.raw<(HintTarget & { at: number }) | null>(null);
-  let busy = $state(false);
-  let celebrate = $state(false);
+  // ---- feedback state -----------------------------------------------------------------------------------
+  /** A fresh deal waits at the stock for one frame, then flies out to the columns. */
   let intro = $state(untrack(() => gs.moves === 0 && !ctx.done));
+  let busy = $state(false);
+  let restartOpen = $state(false);
+  let hint = $state.raw<(HintTarget & { at: number }) | null>(null);
+  /** Per-card start delays of the move just made (a stock draw, a deal): consumed by the next render only. */
+  let delays = $state.raw<Map<number, number>>(new Map());
   const hintOn = $derived(hint !== null && hint.at === gs.moves);
+  const locked = $derived(ctx.done || busy || intro);
 
-  /** The card on a column's top (or its empty slot) that the hint wants the move to land on. */
+  /** The card (or empty place) the hint wants the move to land on. */
   const hintDest = $derived.by(() => {
     if (!hint || !hintOn || !hint.dest) return { card: -1, slot: '' };
-    if (hint.dest.k === 'f') return { card: -1, slot: `f${suitOf(hint.card)}` };
+    if (hint.dest.k === 'f') {
+      const su = suitOf(hint.card);
+      return gs.found[su]! > 0 ? { card: cardOf(su, gs.found[su]!), slot: '' } : { card: -1, slot: `f${su}` };
+    }
     const col = gs.tab[hint.dest.col]!;
     return col.length ? { card: col[col.length - 1]!, slot: '' } : { card: -1, slot: `t${hint.dest.col}` };
   });
 
-  // Newly face-up cards (turned over in a column, or drawn onto the waste) flip in.
-  let prevUp: boolean[] = untrack(() => pos.map((p) => !!p?.up));
-  $effect(() => {
-    const now = pos;
-    if (!now.length) return;
-    const fresh = new Set<number>();
-    now.forEach((p, c) => {
-      if (p?.up && prevUp[c] === false) fresh.add(c);
+  // ---- what the table shows -----------------------------------------------------------------------------
+  const base = $derived(geo ? cardViews(gs, draw, geo) : []);
+  const views = $derived.by<CardView[]>(() => {
+    const g = geo;
+    if (!g) return [];
+    const topStock = gs.stock.length - 1;
+    return base.map((c) => {
+      let v = c;
+      if (intro) v = { ...c, x: g.stock.x, y: g.stock.y, up: false };
+      const d = delays.get(c.id);
+      if (d !== undefined) v = { ...v, delay: d };
+      if (hintOn && hint) {
+        if (c.id === hint.card) v = { ...v, hl: 'src' };
+        else if (c.id === hintDest.card) v = { ...v, hl: 'dst' };
+        else if (hint.stock && c.pile === 'stock' && c.idx === topStock) v = { ...v, hl: 'src' };
+      }
+      return v;
     });
-    prevUp = now.map((p) => !!p?.up);
-    if (fresh.size === 0) return;
-    flipped = fresh;
-    const t = setTimeout(() => (flipped = new Set()), 350);
-    return () => clearTimeout(t);
+  });
+  const slotList = $derived.by<SlotView[]>(() => {
+    if (!geo) return [];
+    return slotViews(gs, geo).map((s) => {
+      if (hintOn && hintDest.slot === s.key) return { ...s, hl: 'dst' as const };
+      if (hintOn && hint?.stock && s.key === 'stock' && gs.stock.length === 0) return { ...s, hl: 'src' as const };
+      return s;
+    });
   });
 
-  let wasDone = untrack(() => ctx.done);
+  // ---- the deal-in, the warm-up -------------------------------------------------------------------------
+  let destroyed = false;
+  const planner = new HintPlanner();
+  let dealScheduled = false;
+  let frames: number[] = [];
+
+  /** Dealing order: row by row across the columns, 20 ms apart (28 cards: well under a second with the flight). */
+  function dealDelays(s: KState): Map<number, number> {
+    const m = new Map<number, number>();
+    let n = 0;
+    for (let r = 0; r < 7; r++) for (let c = r; c < 7; c++) m.set(s.tab[c]![r]!, n++ * 20);
+    return m;
+  }
+  function startDeal(): void {
+    if (destroyed) return;
+    delays = dealDelays(gs);
+    intro = false;
+    for (let i = 0; i < 28; i += 1) sfx('deal', i * 20);
+  }
   $effect(() => {
-    const d = ctx.done;
-    if (d && !wasDone) {
-      celebrate = true;
-      setTimeout(() => (celebrate = false), 3000);
-    }
-    wasDone = d;
+    if (!intro || !geo || dealScheduled) return;
+    dealScheduled = true;
+    // the cards must exist at the stock for a frame before they move: two animation frames
+    frames.push(requestAnimationFrame(() => frames.push(requestAnimationFrame(startDeal))));
   });
 
   onMount(() => {
-    const t = intro ? setTimeout(() => (intro = false), 1400) : undefined;
     // solve once while the player is looking at the deal, so the first Hint answers at once
     const warm = setTimeout(() => {
       if (!ctx.done && !destroyed) planner.hint(gs, draw);
     }, 1800);
-    const stop = () => {
+    return () => {
       destroyed = true;
-      clearTimeout(t);
       clearTimeout(warm);
+      for (const f of frames) cancelAnimationFrame(f);
     };
-    return stop;
   });
-  let destroyed = false;
-  const planner = new HintPlanner();
-  let tipShown = false;
+
+  // ---- sounds and staggers of a move --------------------------------------------------------------------
+  /** A draw lands its cards one after another; a recycle sweeps the waste back from the top. */
+  function staggerFor(prev: KState, next: KState): Map<number, number> {
+    const m = new Map<number, number>();
+    if (next.waste.length > prev.waste.length && next.stock.length < prev.stock.length) {
+      next.waste.slice(prev.waste.length).forEach((c, i) => m.set(c, i * 70));
+    } else if (prev.stock.length === 0 && next.stock.length > 0 && next.waste.length === 0) {
+      const n = prev.waste.length;
+      const step = Math.min(14, 420 / Math.max(1, n));
+      prev.waste.forEach((c, i) => m.set(c, (n - 1 - i) * step));
+    }
+    return m;
+  }
+
+  function cue(next: KState, how: 'play' | 'undo' | 'restart'): void {
+    if (how === 'restart') {
+      for (let i = 0; i < 6; i++) sfx('deal', i * 45);
+      return;
+    }
+    if (how === 'undo') {
+      sfx('place');
+      return;
+    }
+    const rec = next.undo[next.undo.length - 1]!;
+    const kind = mvKind(rec);
+    if (kind === K.DRAW) {
+      for (let i = 0; i < mvN(rec); i++) sfx('flip', i * 70);
+      return;
+    }
+    if (kind === K.RECYCLE) {
+      for (let i = 0; i < 5; i++) sfx('deal', i * 45);
+      return;
+    }
+    const suitDone = (kind === K.W2F && next.found[mvA(rec)] === 13) || (kind === K.T2F && next.found[mvB(rec)] === 13);
+    if (suitDone && !isWon(next)) sfx('run');
+    else if (!suitDone) sfx('place');
+    if (mvFlip(rec)) sfx('flip', 130);
+  }
+
+  /** Every state change goes through here: the table animates whatever changed, we add the sound and the feel. */
+  function commit(prev: KState, next: KState, how: 'play' | 'undo' | 'restart' = 'play', h: 'tap' | 'ok' = 'tap'): void {
+    delays = how === 'play' ? staggerFor(prev, next) : how === 'restart' ? restartDelays(next) : new Map();
+    ctx.haptic(h);
+    cue(next, how);
+    update(next);
+  }
+  function restartDelays(next: KState): Map<number, number> {
+    const m = new Map<number, number>();
+    next.tab.forEach((col, c) => col.forEach((card) => m.set(card, c * 28)));
+    return m;
+  }
+
+  function reject(ids: number[]): void {
+    ctx.haptic('err');
+    sfx('bad');
+    table?.shake(ids);
+  }
+
+  // ---- the win ------------------------------------------------------------------------------------------
+  let wasDone = untrack(() => ctx.done);
+  $effect(() => {
+    const d = ctx.done;
+    // a finished game that was merely opened shows its finished table; one that finishes now (here, or on another device) celebrates
+    if (d && !wasDone) {
+      hint = null;
+      sfx('win');
+      table?.celebrate(180);
+    }
+    wasDone = d;
+  });
 
   // ---- moves --------------------------------------------------------------------------------------------
   /** The last tap's move, kept so that tapping the same card again swaps it for the next destination. */
   let lastTap: { card: number; prev: KState; opts: Option[]; i: number; expect: number } | null = null;
+  let tipShown = false;
 
-  function commit(next: KState, h: 'tap' | 'ok' = 'tap'): void {
-    ctx.haptic(h);
-    update(next);
+  function srcOf(id: number): Source | null {
+    const v = base[id];
+    if (!v) return null;
+    if (v.pile[0] === 't') return v.up ? { k: 't', col: colOf(v.pile), idx: v.idx } : null;
+    if (v.pile === 'waste') return v.idx === gs.waste.length - 1 ? { k: 'w' } : null;
+    if (v.pile[0] === 'f') return v.idx === gs.found[colOf(v.pile)]! - 1 ? { k: 'f', suit: colOf(v.pile) } : null;
+    return null;
   }
-
-  function reject(card: number): void {
-    ctx.haptic('err');
-    shake = card;
-    setTimeout(() => {
-      if (shake === card) shake = -1;
-    }, 320);
-  }
+  const runOf = (src: Source): number[] => (src.k === 't' ? gs.tab[src.col]!.slice(src.idx) : [src.k === 'w' ? gs.waste[gs.waste.length - 1]! : cardOf(src.suit, gs.found[src.suit]!)]);
 
   function tapSource(src: Source): void {
-    if (ctx.done || busy) return;
-    const card = sourceCard(gs, src);
-    if (card < 0) return;
+    if (locked) return;
+    const ids = runOf(src);
+    const card = ids[0]!;
     const lt = lastTap;
     if (lt && lt.card === card && lt.expect === gs.moves && lt.opts.length > 1) {
       const i = (lt.i + 1) % lt.opts.length;
       const next = play(lt.prev, lt.opts[i]!.move, draw);
       if (next) {
         lastTap = { ...lt, i };
-        commit({ ...next, hints: gs.hints }, lt.opts[i]!.dest.k === 'f' ? 'ok' : 'tap');
+        commit(gs, { ...next, hints: gs.hints }, 'play', lt.opts[i]!.dest.k === 'f' ? 'ok' : 'tap');
         return;
       }
     }
@@ -117,11 +219,11 @@
     const opts = options(gs, src);
     const next = opts.length ? play(gs, opts[0]!.move, draw) : null;
     if (!next) {
-      reject(card);
+      reject(ids);
       return;
     }
     lastTap = { card, prev: gs, opts, i: 0, expect: next.moves };
-    commit(next, opts[0]!.dest.k === 'f' ? 'ok' : 'tap');
+    commit(gs, next, 'play', opts[0]!.dest.k === 'f' ? 'ok' : 'tap');
     if (opts.length > 1 && !tipShown && !isWon(next)) {
       tipShown = true;
       toast('Tap again for the other spot');
@@ -129,7 +231,7 @@
   }
 
   function doDraw(): void {
-    if (ctx.done || busy) return;
+    if (locked) return;
     const m = gs.stock.length > 0 ? mv(K.DRAW) : mv(K.RECYCLE);
     const next = play(gs, m, draw);
     lastTap = null;
@@ -137,18 +239,18 @@
       ctx.haptic('err');
       return;
     }
-    commit(next);
+    commit(gs, next);
   }
 
   function doUndo(): void {
-    if (ctx.done || busy) return;
+    if (locked) return;
     const next = undoLast(gs);
     lastTap = null;
-    if (next) commit(next);
+    if (next) commit(gs, next, 'undo');
   }
 
   function doHint(): void {
-    if (ctx.done || busy) return;
+    if (locked) return;
     if (hintOn) {
       ctx.haptic('tap');
       return;
@@ -164,153 +266,85 @@
     update({ ...gs, hints: gs.hints + 1 });
   }
 
-  async function doFinish(): Promise<void> {
-    if (ctx.done || busy || !allFaceUp(gs)) return;
-    busy = true;
-    const r = solve(gs, draw, 30000);
-    if (!r.won) {
-      busy = false;
-      toast("Can't finish this one automatically.");
-      ctx.haptic('err');
+  function confirmRestart(): void {
+    restartOpen = false;
+    lastTap = null;
+    hint = null;
+    commit(gs, restartState(puzzle, gs), 'restart');
+  }
+
+  // ---- auto-finish --------------------------------------------------------------------------------------
+  /** Once every column is face up the solver says whether the rest is a formality; then the button appears. */
+  let finishPlan = $state.raw<{ moves: number; plan: number[] } | null>(null);
+  $effect(() => {
+    void gs.moves; // a hint changes the state but not the position: the plan stays good
+    if (busy) return;
+    const s = untrack(() => gs);
+    if (ctx.done || !allFaceUp(s)) {
+      finishPlan = null;
       return;
     }
+    const t = setTimeout(() => {
+      const r = solve(s, draw, 30000);
+      finishPlan = r.won && !destroyed ? { moves: s.moves, plan: r.plan } : null;
+    }, 60);
+    return () => clearTimeout(t);
+  });
+  const canFinish = $derived(!!finishPlan && finishPlan.moves === gs.moves && !locked);
+
+  async function doFinish(): Promise<void> {
+    if (!canFinish || !finishPlan) return;
+    const plan = finishPlan.plan;
+    busy = true;
+    lastTap = null;
+    hint = null;
     let cur = gs;
-    for (const m of r.plan) {
+    for (const m of plan) {
       if (destroyed) break;
       const next = play(cur, m, draw);
       if (!next) break;
+      commit(cur, next, 'play', 'tap');
       cur = next;
-      update(cur);
-      ctx.haptic('tap');
-      await new Promise((res) => setTimeout(res, 70));
+      await new Promise((res) => setTimeout(res, 90));
     }
     busy = false;
   }
 
-  // ---- pointer: tap and drag ----------------------------------------------------------------------------
-  let board = $state<HTMLDivElement>();
-  let press: { id: number; sx: number; sy: number; src: Source | null; act: 'stock' | null; card: number; touch: boolean } | null = null;
-  /**
-   * A tap is committed by the click that follows it, not by pointerup: on a touch screen that click would
-   * otherwise land on the completion sheet the move has just opened (its backdrop) and close it again.
-   */
-  let tapped: { src: Source | null; act: 'stock' | null; at: number } | null = null;
-  let drag = $state.raw<{ codes: number[]; src: Source; dx: number; dy: number } | null>(null);
-  const dragSet = $derived(new Set(drag?.codes ?? []));
-
-  function sourceOf(code: number): Source | null {
-    const p = pos[code];
-    if (!p || !p.up) return null;
-    if (p.zone === 'tab') return { k: 't', col: p.col, idx: p.idx };
-    if (p.zone === 'waste') return p.idx === gs.waste.length - 1 ? { k: 'w' } : null;
-    if (p.zone === 'found') return p.idx === gs.found[p.col]! - 1 ? { k: 'f', suit: p.col } : null;
-    return null;
+  // ---- the table's callbacks ----------------------------------------------------------------------------
+  function grab(id: number): number[] | null {
+    const src = srcOf(id);
+    return src ? runOf(src) : null;
   }
-
-  function down(e: PointerEvent): void {
-    if (ctx.done || busy || (e.pointerType === 'mouse' && e.button !== 0)) return;
-    const el = (e.target as Element).closest<HTMLElement>('[data-code],[data-act]');
-    if (!el) return;
-    const act = el.dataset.act === 'stock' ? 'stock' : null;
-    const code = el.dataset.code === undefined ? -1 : Number(el.dataset.code);
-    const src = act ? null : sourceOf(code);
-    if (!act && !src) return;
-    tapped = null;
-    press = { id: e.pointerId, sx: e.clientX, sy: e.clientY, src, act, card: code, touch: e.pointerType !== 'mouse' };
-    board?.setPointerCapture(e.pointerId);
+  function drops(ids: number[]): DropZone[] {
+    const src = srcOf(ids[0]!);
+    return src && geo ? dropZones(gs, src, geo) : [];
   }
-
-  function move(e: PointerEvent): void {
-    if (!press || press.id !== e.pointerId) return;
-    const dx = e.clientX - press.sx;
-    const dy = e.clientY - press.sy;
-    if (!drag) {
-      if (!press.src || Math.hypot(dx, dy) < (press.touch ? 16 : 8)) return;
-      const src = press.src;
-      const codes = src.k === 't' ? gs.tab[src.col]!.slice(src.idx) : [press.card];
-      drag = { codes, src, dx, dy };
-      ctx.haptic('tap');
-      return;
-    }
-    drag = { ...drag, dx, dy };
-  }
-
-  function up(e: PointerEvent): void {
-    const pr = press;
-    if (!pr || pr.id !== e.pointerId) return;
-    press = null;
-    try {
-      board?.releasePointerCapture(e.pointerId);
-    } catch {
-      /* already released */
-    }
-    const d = drag;
-    drag = null;
-    // a drag that never got far from where it started is a tap with a slipping finger
-    if (d && Math.hypot(d.dx, d.dy) >= (geo?.cw ?? 40) * 0.5) {
-      drop(d);
-      return;
-    }
-    tapped = { src: pr.src, act: pr.act, at: performance.now() };
-  }
-
-  function click(): void {
-    const t = tapped;
-    tapped = null;
-    if (!t || performance.now() - t.at > 700) return;
-    if (t.act === 'stock') doDraw();
-    else if (t.src) tapSource(t.src);
-  }
-
-  function cancel(e: PointerEvent): void {
-    if (press && press.id === e.pointerId) {
-      press = null;
-      drag = null;
-    }
-  }
-
-  /** Land a dragged run where its centre is, if that is a legal destination. */
-  function drop(d: { codes: number[]; src: Source; dx: number; dy: number }): void {
-    const g = geo;
-    const p0 = pos[d.codes[0]!];
-    if (!g || !p0 || ctx.done) return;
-    const cx = p0.x + g.cw / 2 + d.dx;
-    const cy = p0.y + g.ch / 2 + d.dy;
-    const opts = options(gs, d.src);
-    let pick: Option | undefined;
-    if (cy < g.tabY - 4) {
-      if (cx > colX(g, 3) - g.cw / 2 && cx < colX(g, 6) + g.cw * 1.5) pick = opts.find((o) => o.dest.k === 'f');
-    } else {
-      let bestDist = (g.cw + g.gap) * 0.75;
-      for (const o of opts) {
-        if (o.dest.k !== 't') continue;
-        const dist = Math.abs(cx - (colX(g, o.dest.col) + g.cw / 2));
-        if (dist <= bestDist) {
-          bestDist = dist;
-          pick = o;
-        }
-      }
-    }
+  function ondrop(ids: number[], key: string): void {
+    const src = srcOf(ids[0]!);
+    if (!src || locked) return;
+    const opts = options(gs, src);
+    const pick = key === 'f' ? opts.find((o) => o.dest.k === 'f') : opts.find((o) => o.dest.k === 't' && `t${o.dest.col}` === key);
     const next = pick ? play(gs, pick.move, draw) : null;
     lastTap = null;
-    if (!next || !pick) {
-      // put back where it came from: nothing was tried, so nothing to refuse
-      const home = d.src.k === 't' ? colX(g, d.src.col) : d.src.k === 'w' ? colX(g, 1) : colX(g, 3 + d.src.suit);
-      if (Math.abs(cx - (home + g.cw / 2)) <= g.cw * 0.75) return;
-      reject(d.codes[0]!);
-      return;
-    }
-    if (isWon(next)) {
-      // (the shell's sheet ignores a stray click from this gesture for its first 400 ms)
-      commit(next, 'ok');
-      return;
-    }
-    commit(next, pick.dest.k === 'f' ? 'ok' : 'tap');
+    if (!next || !pick) return;
+    commit(gs, next, 'play', pick.dest.k === 'f' ? 'ok' : 'tap');
+  }
+  function ontap(id: number): void {
+    const v = base[id];
+    if (!v || locked) return;
+    if (v.pile === 'stock') return doDraw();
+    const src = srcOf(id);
+    if (src) tapSource(src);
+    else if (v.pile === 'waste') reject([id]); // a card under the top of a fanned waste
+  }
+  function onslot(key: string): void {
+    if (key === 'stock') doDraw();
   }
 
   // ---- keyboard -----------------------------------------------------------------------------------------
   function key(e: KeyboardEvent): void {
     if (ui.modalCount > 0) return; // a sheet is open: Ctrl+Z must not undo behind it either
+    unlockSound();
     if (e.ctrlKey || e.metaKey || e.altKey) {
       if ((e.key === 'z' || e.key === 'Z') && !e.altKey) {
         e.preventDefault();
@@ -336,362 +370,111 @@
       doDraw();
     } else if (k === 'w') tapSource({ k: 'w' });
     else return;
-    if (k !== 'tab') (e.target as HTMLElement | null)?.blur?.();
+    (e.target as HTMLElement | null)?.blur?.();
   }
 
   // ---- view helpers -------------------------------------------------------------------------------------
-  const faceCard = (c: number): boolean => rankOf(c) >= 11;
-  const status = $derived(
-    gs.waste.length + gs.stock.length === 0 ? 'Stock empty' : `Stock ${gs.stock.length} · Waste ${gs.waste.length}`,
-  );
-  const drawLabel = $derived(gs.stock.length === 0 && gs.waste.length > 0 ? '↻ Recycle' : '▸ Draw');
-  const canFinish = $derived(allFaceUp(gs) && !ctx.done && !busy);
-  const slotOf = (s: string) => (hintDest.slot === s ? 'hl-dest' : '');
+  const nStock = $derived(gs.stock.length);
+  const nWaste = $derived(gs.waste.length);
 </script>
 
 <svelte:window onkeydown={key} />
 
 <div class="kl">
-  <!-- keyboard play is handled by the window keydown above; the board itself is a pointer surface -->
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-  <div
-    class="board play-surface"
-    class:celebrate
-    bind:this={board}
-    bind:clientWidth={boardW}
-    bind:clientHeight={boardH}
-    style:--cw="{geo?.cw ?? 0}px"
-    style:--ch="{geo?.ch ?? 0}px"
-    role="application"
-    aria-label="Klondike table"
-    data-testid="kl-board"
-    onpointerdown={down}
-    onpointermove={move}
-    onpointerup={up}
-    onpointercancel={cancel}
-    onclick={click}
-  >
-    {#if geo}
-      <!-- empty places -->
-      {#each [0, 1, 2, 3, 4, 5, 6] as c (c)}
-        <div class="slot {slotOf(`t${c}`)}" style:transform="translate3d({colX(geo, c)}px, {geo.tabY}px, 0)" data-slot="t{c}"></div>
-      {/each}
-      {#each [0, 1, 2, 3] as s (s)}
-        <div class="slot found-slot {slotOf(`f${s}`)}" class:red={s & 1} style:transform="translate3d({colX(geo, 3 + s)}px, {geo.topY}px, 0)" data-slot="f{s}">{SUIT_GLYPH[s]}</div>
-      {/each}
-      <div class="slot stock-slot" style:transform="translate3d({colX(geo, 0)}px, {geo.topY}px, 0)" data-slot="stock">{gs.waste.length > 0 ? '↻' : ''}</div>
-      <div class="slot waste-slot" style:transform="translate3d({colX(geo, 1)}px, {geo.topY}px, 0)"></div>
-
-      {#each CODES as code (code)}
-        {@const p = pos[code]}
-        {#if p}
-          {@const dragging = dragSet.has(code)}
-          {@const sx = dragging && drag ? drag.dx : 0}
-          {@const sy = dragging && drag ? drag.dy : 0}
-          <div
-            class="card {p.zone}"
-            class:up={p.up}
-            class:red={isRed(code)}
-            class:dragging
-            class:shake={shake === code}
-            class:flip={flipped.has(code)}
-            class:covered={p.zone === 'tab' ? false : p.zone === 'waste' && draw === 3 ? p.idx < gs.waste.length - 3 : p.zone === 'stock' ? p.idx < gs.stock.length - 1 : p.zone === 'found' ? p.idx < gs.found[p.col]! - 1 : p.idx < gs.waste.length - 1}
-            class:hl={hintOn && hint?.card === code}
-            class:hl-dest={hintDest.card === code}
-            class:intro={intro && p.zone === 'tab'}
-            style:transform="translate3d({p.x + sx}px, {p.y + sy}px, 0)"
-            style:z-index={dragging ? 500 + p.idx : p.z}
-            style:--d="{(Math.min(p.idx, 6) * 7 + p.col) * 11}ms"
-            style:--sx="{colX(geo, 0)}px"
-            style:--sy="{geo.topY}px"
-            style:--r={rankOf(code)}
-            style:--su={suitOf(code)}
-            data-code={code}
-            data-testid="card-{code}"
-            role={p.up ? 'button' : undefined}
-            aria-label={p.up ? cardName(code) : undefined}
-          >
-            <div class="in" class:back={!p.up}>
-              {#if p.up}
-                <span class="corner"><b>{RANK_LABEL[rankOf(code)]}</b><i>{SUIT_GLYPH[suitOf(code)]}</i></span>
-                <span class="mid" class:court={faceCard(code)}>
-                  {#if faceCard(code)}<em>{RANK_LABEL[rankOf(code)]}</em><i>{SUIT_GLYPH[suitOf(code)]}</i>{:else}{SUIT_GLYPH[suitOf(code)]}{/if}
-                </span>
-              {/if}
-            </div>
-          </div>
-        {/if}
-      {/each}
-
-      <!-- the stock takes every tap on its pile, empty or not -->
-      <div class="stock-hit" style:transform="translate3d({colX(geo, 0)}px, {geo.topY}px, 0)" data-act="stock" data-testid="stock" role="button" aria-label={gs.stock.length ? 'Draw from the stock' : 'Turn the waste over'}>
-        {#if gs.stock.length > 0}<span class="count" class:lit={hintOn && hint?.stock}>{gs.stock.length}</span>{/if}
-        {#if hintOn && hint?.stock}<span class="ring"></span>{/if}
-      </div>
+  <div class="felt">
+    <CardTable
+      bind:this={table}
+      bind:width={tw}
+      bind:height={th}
+      cards={views}
+      slots={slotList}
+      cw={geo?.cw ?? 0}
+      ch={geo?.ch ?? 0}
+      {geoKey}
+      {locked}
+      {grab}
+      {drops}
+      {ondrop}
+      {ontap}
+      {onslot}
+      onlift={() => ctx.haptic('tap')}
+      testid="kl-board"
+      label="Klondike table"
+    />
+    {#if canFinish}
+      <button type="button" class="float-finish" onclick={doFinish} data-testid="kl-autofinish">Auto-finish</button>
     {/if}
   </div>
 
-  <div class="status" aria-live="polite">
-    <span class="win">✓ Every deal is winnable</span>
-    <span class="count-moves" data-testid="kl-status">{status} · <span data-testid="kl-moves">{gs.moves}</span> {gs.moves === 1 ? 'move' : 'moves'}</span>
-  </div>
-
-  <div class="bar">
-    <button type="button" class="act" onclick={doUndo} disabled={ctx.done || busy || gs.undo.length === 0} data-testid="kl-undo" title="Undo (U)">↶ Undo</button>
-    <button type="button" class="act" onclick={doHint} disabled={ctx.done || busy} data-testid="kl-hint" title="Hint (H)">💡 Hint</button>
-    <button type="button" class="act" onclick={doDraw} disabled={ctx.done || busy || gs.stock.length + gs.waste.length === 0} data-testid="kl-draw" title="Draw (D or Space)">{drawLabel}</button>
-    <button type="button" class="act fin" onclick={doFinish} disabled={!canFinish} data-testid="kl-finish" title="Finish (F)">✓ Finish</button>
+  <div class="panel">
+    <div class="status" aria-live="polite">
+      <span class="win">✓ Every deal is winnable</span>
+      <span class="count-moves" data-testid="kl-status">
+        <span class="part">{nStock + nWaste === 0 ? 'Stock empty' : `Stock ${nStock} · Waste ${nWaste}`}</span><span class="dot">&nbsp;·&nbsp;</span><span class="part"><span data-testid="kl-moves">{gs.moves}</span> {gs.moves === 1 ? 'move' : 'moves'}</span>
+      </span>
+    </div>
+    <div class="bar">
+      <button type="button" class="act" onclick={doUndo} disabled={locked || gs.undo.length === 0} data-testid="kl-undo" title="Undo (U)"><span class="ic">↶</span><span class="lb">Undo</span></button>
+      <button type="button" class="act" onclick={doHint} disabled={locked} data-testid="kl-hint" title="Hint (H)"><span class="ic">💡</span><span class="lb">Hint</span></button>
+      <button type="button" class="act" onclick={() => (restartOpen = true)} disabled={locked || gs.undo.length === 0} data-testid="kl-restart" title="Restart this deal"><span class="ic">⟲</span><span class="lb">Restart</span></button>
+      {#if canFinish}
+        <button type="button" class="act fin" onclick={doFinish} data-testid="kl-finish" title="Auto-finish (F)"><span class="ic">✓</span><span class="lb">Auto-finish</span></button>
+      {/if}
+    </div>
   </div>
 </div>
 
+<Sheet open={restartOpen} title="Restart this deal?" onclose={() => (restartOpen = false)} testid="kl-restart-sheet">
+  <p class="blurb">The cards go back as they were dealt. Your moves and hints so far still count, and the clock keeps running.</p>
+  <div class="actions">
+    <button type="button" class="btn primary block" onclick={confirmRestart} data-testid="kl-restart-yes">Restart the deal</button>
+    <button type="button" class="btn block" onclick={() => (restartOpen = false)} data-testid="kl-restart-no">Keep playing</button>
+  </div>
+</Sheet>
+
 <style>
   .kl {
-    --card: #fffdf7;
-    --card-edge: #b9b3a3;
-    --ink: #1f2527;
-    --red: #c2312b;
-    --back-a: #1f6f6b;
-    --back-b: #17564f;
-    --slot: #8a958f;
     flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
   }
-  :global(:root[data-theme='dark']) .kl {
-    --card: #ebe7da;
-    --card-edge: #0a0f0e;
-    --red: #b42b27;
-    --back-a: #2f8f89;
-    --back-b: #226b66;
-    --slot: #5f7774;
-  }
-  @media (prefers-color-scheme: dark) {
-    :global(:root:not([data-theme='light'])) .kl {
-      --card: #ebe7da;
-      --card-edge: #0a0f0e;
-      --red: #b42b27;
-      --back-a: #2f8f89;
-      --back-b: #226b66;
-      --slot: #5f7774;
-    }
-  }
-
-  .board {
+  .felt {
     position: relative;
     flex: 1;
     min-height: 0;
-    overflow: hidden;
   }
-
-  .slot {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: var(--cw);
-    height: var(--ch);
-    border: 2px dashed var(--slot);
-    border-radius: calc(var(--cw) * 0.12);
-    opacity: 0.55;
-    display: grid;
-    place-items: center;
-    color: var(--slot);
-    font-size: calc(var(--cw) * 0.5);
-    line-height: 1;
-    pointer-events: none;
-  }
-  .slot.waste-slot {
-    border: 0;
-  }
-  .slot.found-slot.red {
-    color: var(--red);
-  }
-  .slot.stock-slot {
-    font-size: calc(var(--cw) * 0.55);
-  }
-
-  .card {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: var(--cw);
-    height: var(--ch);
-    border-radius: calc(var(--cw) * 0.12);
-    transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.25, 1);
-    will-change: transform;
-    color: var(--ink);
-    font-size: calc(var(--cw) * 0.3);
-  }
-  .card.red {
-    color: var(--red);
-  }
-  .card.stock {
-    pointer-events: none;
-  }
-  .card.dragging {
-    transition: none;
-    filter: drop-shadow(0 6px 8px rgb(0 0 0 / 0.35));
-  }
-  .in {
-    position: relative;
-    width: 100%;
-    height: 100%;
-    border-radius: inherit;
-    background: var(--card);
-    border: 1px solid var(--card-edge);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.28);
-    overflow: hidden;
-    cursor: pointer;
-  }
-  .in.back {
-    border-color: var(--card);
-    background:
-      repeating-linear-gradient(45deg, transparent 0 5px, rgb(255 255 255 / 0.1) 5px 6px),
-      repeating-linear-gradient(-45deg, var(--back-a) 0 5px, var(--back-b) 5px 10px);
-    box-shadow:
-      inset 0 0 0 calc(var(--cw) * 0.06) var(--card),
-      0 1px 2px rgb(0 0 0 / 0.28);
-    cursor: default;
-  }
-  .card.covered .in {
-    box-shadow: none;
-  }
-  .card.flip .in {
-    animation: reveal 0.24s ease-out;
-  }
-  .corner {
-    position: absolute;
-    left: 0.25em;
-    top: 0.08em;
-    display: flex;
-    align-items: baseline;
-    gap: 0.04em;
-    line-height: 1.05;
-    white-space: nowrap;
-    font-size: 0.92em;
-  }
-  .corner b {
-    font-weight: 800;
-    letter-spacing: -0.04em;
-  }
-  .corner i {
-    font-style: normal;
-    font-size: 0.95em;
-  }
-  .mid {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    padding-top: 1.1em;
-    font-size: 1.85em;
-    line-height: 1;
-  }
-  .mid.court {
-    padding-top: 0.9em;
-    grid-auto-flow: row;
-    align-content: center;
-    gap: 0;
-  }
-  .mid.court em {
-    font-style: normal;
-    font-family: Georgia, 'Times New Roman', serif;
-    font-weight: 700;
-    font-size: 1.15em;
-    line-height: 0.95;
-  }
-  .mid.court i {
-    font-style: normal;
-    font-size: 0.7em;
-  }
-
-  .card.hl .in {
-    box-shadow:
-      0 0 0 3px var(--accent),
-      0 0 14px 2px var(--accent);
-    animation: pulse 1s ease-in-out infinite;
-  }
-  .card.hl-dest .in,
-  .slot.hl-dest {
-    box-shadow:
-      0 0 0 3px var(--near),
-      0 0 14px 2px var(--near);
-    animation: pulse 1s ease-in-out infinite;
-  }
-  .slot.hl-dest {
-    opacity: 1;
-  }
-  .card.shake {
-    animation: shake 0.3s linear;
-  }
-  .card.intro {
-    animation: deal 0.38s cubic-bezier(0.2, 0.8, 0.25, 1) backwards;
-    animation-delay: var(--d);
-  }
-
-  .stock-hit {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: var(--cw);
-    height: var(--ch);
-    z-index: 100;
-    cursor: pointer;
-    border-radius: calc(var(--cw) * 0.12);
-  }
-  .count {
-    position: absolute;
-    right: 3px;
-    bottom: 3px;
-    min-width: 1.6em;
-    padding: 0 0.35em;
-    border-radius: 999px;
-    background: rgb(0 0 0 / 0.55);
-    color: #fff;
-    font-size: calc(var(--cw) * 0.24);
-    font-weight: 700;
-    line-height: 1.6;
-    text-align: center;
-    pointer-events: none;
-  }
-  .ring {
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    box-shadow:
-      0 0 0 3px var(--accent),
-      0 0 14px 2px var(--accent);
-    animation: pulse 1s ease-in-out infinite;
-    pointer-events: none;
-  }
-
-  .celebrate .card.found {
-    animation: hop 0.7s ease-in-out both;
-    animation-delay: calc(var(--r) * 45ms + var(--su) * 110ms);
-  }
-
-  .status {
+  .panel {
     flex: none;
+    width: 100%;
+    max-width: 640px;
+    margin: 0 auto;
+  }
+  .status {
     display: flex;
     justify-content: space-between;
     gap: 8px;
-    padding: 2px 12px 4px;
+    padding: 4px 12px 2px;
     font-size: 0.78rem;
     color: var(--muted);
+    white-space: nowrap;
   }
   .win {
     color: var(--ok-text);
     font-weight: 600;
   }
   .bar {
-    flex: none;
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    display: flex;
     gap: 8px;
     padding: 4px 10px calc(8px + var(--sab));
   }
   .act {
+    flex: 1;
     min-height: 48px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
     border-radius: var(--radius);
     border: 1px solid var(--border);
     background: var(--surface);
@@ -712,37 +495,102 @@
     border-color: var(--accent);
     color: var(--accent-ink);
   }
-
-  @keyframes pulse {
-    50% {
-      filter: brightness(1.12);
-    }
+  .float-finish {
+    position: absolute;
+    left: 50%;
+    bottom: 6%;
+    transform: translateX(-50%);
+    z-index: 4000;
+    min-height: 52px;
+    padding: 0 28px;
+    border-radius: 999px;
+    border: 2px solid rgb(255 255 255 / 0.85);
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-size: 1.1rem;
+    font-weight: 800;
+    letter-spacing: 0.01em;
+    box-shadow:
+      0 8px 24px rgb(0 0 0 / 0.45),
+      0 0 0 6px rgb(255 255 255 / 0.12);
+    animation: rise 0.25s ease-out;
   }
-  @keyframes reveal {
+  .float-finish:active {
+    filter: brightness(0.92);
+  }
+  .blurb {
+    margin: 0 0 12px;
+    color: var(--muted);
+  }
+  .actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  @keyframes rise {
     from {
-      transform: scaleX(0.05);
-    }
-  }
-  @keyframes shake {
-    20% {
-      translate: -4px 0;
-    }
-    50% {
-      translate: 4px 0;
-    }
-    80% {
-      translate: -2px 0;
-    }
-  }
-  @keyframes deal {
-    from {
-      transform: translate3d(var(--sx), var(--sy), 0);
       opacity: 0;
+      transform: translateX(-50%) translateY(12px);
     }
   }
-  @keyframes hop {
-    40% {
-      translate: 0 -16px;
+
+  /* a phone on its side (the shell's own media query): the table takes the width, the buttons stand in a rail */
+  @media (orientation: landscape) and (max-height: 480px) and (min-aspect-ratio: 3/2) {
+    .kl {
+      flex-direction: row;
+    }
+    .panel {
+      flex: none;
+      width: 68px;
+      max-width: none;
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 4px 4px calc(4px + var(--sab)) 4px;
+    }
+    .win {
+      display: none;
+    }
+    .status {
+      order: 2;
+      display: block;
+      padding: 0;
+      text-align: center;
+      font-size: 0.7rem;
+      line-height: 1.25;
+      white-space: normal;
+    }
+    .status .part {
+      display: block;
+    }
+    .status .dot {
+      display: none;
+    }
+    .bar {
+      order: 1;
+      flex-direction: column;
+      gap: 6px;
+      padding: 0;
+    }
+    .act {
+      flex: none;
+      flex-direction: column;
+      gap: 0;
+      min-height: 52px;
+      font-size: 0.7rem;
+      line-height: 1.15;
+    }
+    .act .ic {
+      font-size: 1.15rem;
+    }
+    .float-finish {
+      bottom: 8px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .float-finish {
+      animation: none;
     }
   }
 </style>

@@ -45,6 +45,12 @@ export interface GameMeta {
    */
   completeDelayMs?: number;
   /**
+   * Optional. 'phone' (the default) plays in the 520 px phone column and asks for a phone on its side to be turned upright.
+   * 'table' games (the card games) use the whole window, and may be played with a phone on its side: the shell then folds
+   * its header, the random-puzzle bar and the result bar into one compact row so the table gets the height.
+   */
+  layout?: 'phone' | 'table';
+  /**
    * Fixture games (the shell's own test game) set this: Home and the board skip them, while the
    * server still accepts their saves and results. Real games never set it.
    */

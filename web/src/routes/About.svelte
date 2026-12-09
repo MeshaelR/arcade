@@ -30,6 +30,14 @@
       <input type="checkbox" checked={settings.haptics} onchange={(e) => updateSettings({ haptics: e.currentTarget.checked })} />
       <span>Vibration feedback <small>(Android; iPhones have none)</small></span>
     </label>
+    <label class="check">
+      <input type="checkbox" checked={settings.sound} onchange={(e) => updateSettings({ sound: e.currentTarget.checked })} data-testid="sound-on" />
+      <span>Card sounds <small>(soft ticks and chimes in the card games)</small></span>
+    </label>
+    <label class="check">
+      <input type="checkbox" checked={settings.deck === 'four'} onchange={(e) => updateSettings({ deck: e.currentTarget.checked ? 'four' : 'classic' })} data-testid="deck-four" />
+      <span>Four-colour deck <small>(clubs green, diamonds blue)</small></span>
+    </label>
   </section>
 
   <section>

@@ -14,10 +14,13 @@ export default defineConfig({
   reporter: [['list']],
   use: { baseURL: `http://localhost:${PORT}`, trace: 'retain-on-failure', ...mobile },
   projects: [
-    { name: 'mobile-390', testIgnore: /viewport\.spec|landscape\.spec/, use: { browserName: 'chromium', viewport: { width: 390, height: 844 } } },
+    { name: 'mobile-390', testIgnore: /viewport\.spec|landscape\.spec|cards-desktop\.spec/, use: { browserName: 'chromium', viewport: { width: 390, height: 844 } } },
     { name: 'mobile-360', testMatch: /viewport\.spec/, use: { browserName: 'chromium', viewport: { width: 360, height: 640 } } },
-    // a phone turned on its side: only landscape.spec.ts (the shell asks for the phone to be turned back)
-    { name: 'landscape-844', testMatch: /landscape\.spec/, use: { browserName: 'chromium', viewport: { width: 844, height: 390 } } },
+    // a phone turned on its side: landscape.spec.ts (the shell asks for the phone to be turned back, except for the card tables)
+    // and cards-landscape.spec.ts (the card tables play on its side)
+    { name: 'landscape-844', testMatch: /(cards-)?landscape\.spec/, use: { browserName: 'chromium', viewport: { width: 844, height: 390 } } },
+    // a desktop browser window: the card tables use all of it (cards-desktop.spec.ts)
+    { name: 'desktop-1280', testMatch: /cards-desktop\.spec/, use: { browserName: 'chromium', viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false, deviceScaleFactor: 1 } },
     { name: 'mobile-430', testMatch: /viewport\.spec/, use: { browserName: 'chromium', viewport: { width: 430, height: 932 } } },
   ],
   // The REAL server serving the built dist with a throw-away database (see e2e/server.ts).

@@ -11,5 +11,7 @@ export const meta: GameMeta = {
     { id: 'draw3', label: 'Draw 3' },
   ],
   dailyVariant: 'draw1',
-  blurb: 'Classic solitaire: build the four suits up from ace to king. Every deal here can be won. Tap a card to move it; tap it again for its other spot. Drag for full control.',
+  blurb: 'Classic solitaire: build the four suits up from ace to king. Every deal here can be won. Drag a card, or the run on top of it, where you want it; tap a card to send it to its best spot and tap again for the next one. Tap the stock to draw. Restart replays the deal.',
+  completeDelayMs: 2600,
+  layout: 'table',
 };
