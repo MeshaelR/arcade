@@ -1,26 +1,69 @@
 /**
  * Small synthesised sounds for the card games: no asset files, nothing to download or precache.
- * The AudioContext is created on the first user gesture (browsers refuse it before) and resumed whenever it is found
- * suspended (iOS suspends it when the app is backgrounded). Everything is quiet and nothing here ever throws.
+ *
+ * The rules, learned from iOS: a sound is only ever scheduled onto a context that is RUNNING (the clock of a suspended
+ * or interrupted context stands still, so anything queued on it fires in one pile when it wakes up; such a sound is
+ * dropped instead). The context is created inside a real gesture (pointerup, touchend, click, keydown: not pointerdown, which
+ * is no activation on a touch screen) and woken by the next gesture, by the page becoming visible again and by its own
+ * statechange, whenever it is found suspended or 'interrupted' (WebKit's state after a phone call, Siri or backgrounding).
+ * Everything is quiet and nothing here ever throws.
  */
 import { settings } from './settings.svelte';
 
 export type SoundName = 'place' | 'flip' | 'deal' | 'run' | 'win' | 'bad';
 
 const MASTER_GAIN = 0.15;
+/** A sound asked for while the context is waking up is played only if it wakes within this long, else dropped. */
+const WAKE_WINDOW_MS = 150;
+/** Never queue more than this many sounds for a waking context (a deal is 28 ticks). */
+const MAX_PENDING = 6;
+/** A sound further in the future than this is not scheduled at all. */
+const MAX_AHEAD_MS = 3000;
 
 type Ctor = typeof AudioContext;
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 let noise: AudioBuffer | null = null;
 let dealCount = 0;
+let pending: { name: SoundName; delayMs: number; at: number }[] = [];
 
 function audioCtor(): Ctor | undefined {
   const w = globalThis as unknown as { AudioContext?: Ctor; webkitAudioContext?: Ctor };
   return w.AudioContext ?? w.webkitAudioContext;
 }
 
-/** Call from a pointer/key handler: creates the context inside the gesture and wakes it when it is suspended. */
+/** Running, as opposed to suspended, closed or WebKit's non-standard 'interrupted'. */
+const running = (c: AudioContext): boolean => (c.state as string) === 'running';
+
+/** Ask a context that is not running to run; sounds queued meanwhile play if it wakes in time, else they are dropped. */
+let waking = false;
+function wake(c: AudioContext): void {
+  if (waking) return;
+  waking = true;
+  setTimeout(() => (waking = false), 1000); // a resume() that never settles must not block the next try
+  void c
+    .resume()
+    .then(() => {
+      waking = false;
+      const now = performance.now();
+      const todo = pending.filter((p) => now - p.at <= WAKE_WINDOW_MS);
+      pending = [];
+      if (running(c)) for (const p of todo) play(p.name, Math.max(0, p.delayMs - (now - p.at)));
+    })
+    .catch(() => {
+      waking = false;
+      pending = [];
+    });
+}
+
+function onStateChange(): void {
+  if (ctx && !running(ctx) && (ctx.state as string) !== 'closed' && !document.hidden) wake(ctx);
+}
+
+/**
+ * Call from a real gesture: creates the context if there is none and wakes it when it is not running. The page itself
+ * calls this from document-level pointerup/touchend/click/keydown listeners (below), so a game need not.
+ */
 export function unlockSound(): void {
   try {
     if (!settings.sound) return;
@@ -31,11 +74,27 @@ export function unlockSound(): void {
       master = ctx.createGain();
       master.gain.value = MASTER_GAIN;
       master.connect(ctx.destination);
+      ctx.onstatechange = onStateChange;
     }
-    if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+    if (!running(ctx)) wake(ctx);
   } catch {
+    try {
+      void ctx?.close();
+    } catch {
+      /* nothing to close */
+    }
     ctx = null;
+    master = null;
   }
+}
+
+if (typeof document !== 'undefined') {
+  // pointerup, touchend and click are activation events on a touch screen; pointerdown is not
+  for (const ev of ['pointerup', 'touchend', 'click', 'keydown'] as const) document.addEventListener(ev, unlockSound, { capture: true, passive: true });
+  // coming back from the lock screen, another app or a call: the context is likely suspended or interrupted
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && ctx && !running(ctx)) wake(ctx);
+  });
 }
 
 function noiseBuffer(c: AudioContext): AudioBuffer {
@@ -114,19 +173,22 @@ const VOICES: Record<SoundName, (c: AudioContext, t: number) => void> = {
   },
 };
 
-/** Play one sound, `delayMs` from now. Silent when the setting is off, the browser has no Web Audio, or anything goes wrong. */
+/**
+ * Play one sound, `delayMs` from now. Silent when the setting is off, there is no context yet (it is made by the first
+ * gesture), the browser has no Web Audio, or anything goes wrong. On a context that is not running the sound is dropped
+ * (or, for a moment, held until the context has woken: see WAKE_WINDOW_MS), never queued onto its frozen clock.
+ */
 export function play(name: SoundName, delayMs = 0): void {
   try {
     if (!settings.sound) return;
-    if (!ctx) {
-      // never start audio before the person has touched the page: the browser would refuse it and log a warning
-      const ua = (globalThis.navigator as { userActivation?: { hasBeenActive: boolean } } | undefined)?.userActivation;
-      if (ua && !ua.hasBeenActive) return;
-      unlockSound();
-    }
     const c = ctx;
     if (!c || !master) return;
-    if (c.state === 'suspended') void c.resume().catch(() => undefined);
+    if (delayMs > MAX_AHEAD_MS) return;
+    if (!running(c)) {
+      if ((c.state as string) !== 'closed' && pending.length < MAX_PENDING && name !== 'deal') pending.push({ name, delayMs, at: performance.now() });
+      if ((c.state as string) !== 'closed') wake(c);
+      return;
+    }
     VOICES[name](c, c.currentTime + Math.max(0, delayMs) / 1000 + 0.005);
   } catch {
     /* sound is a nicety */

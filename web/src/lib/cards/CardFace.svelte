@@ -1,65 +1,56 @@
 <!--
-  The face of a playing card, drawn as one inline SVG on a 100 x 140 grid so it scales from 30 px to 120 px wide.
-  What is drawn depends on the width (see faceSize in geometry.ts):
-    tiny (< 44 px)  rank and suit side by side in the corner, so the index fits the strip of a fanned card; one big suit
-    mid  (< 64 px)  rank above suit in the corner; one big suit (courts: a serif letter and a small suit)
-    full (>= 64 px) the traditional pips for ace to ten, a framed panel for J Q K, and the rotated index bottom right
+  The face of a playing card, one inline SVG in the card's own pixels (viewBox 0 0 cw ch). One design for every size; the
+  placement is computed by faceLayout.ts (and unit-tested there):
+    INDEX  rank and suit side by side at the top-left, inside a band indexBand(cw) px tall, so a fanned strip as tall as
+           the band shows both completely. Nothing else enters the band.
+    BODY   under 64 px: one large suit (courts: a large serif letter, the suit under it)
+           from 64 px: the traditional pips, the ace one very large pip, courts a framed panel; a small rotated index in
+           the opposite corner when nothing is in its way.
   Suits come from CardSprite (symbols, never glyphs). The colour is `var(--arc-suit-N)` on the table, so the deck setting
   recolours every card at once.
 -->
 <script lang="ts">
-  import { RANK_LABEL, faceSize } from './geometry';
-  import { PIPS } from './pips';
+  import { faceLayout } from './faceLayout';
 
-  let { rank, suit, cw }: { rank: number; suit: number; cw: number } = $props();
+  let { rank, suit, cw, ch }: { rank: number; suit: number; cw: number; ch?: number } = $props();
 
-  const size = $derived(faceSize(cw));
-  const label = $derived(RANK_LABEL[rank] ?? '?');
-  const court = $derived(rank >= 10);
-  const pips = $derived(PIPS[rank] ?? []);
-  /** Rank text width differs for "10": tighten it so it stays inside the index strip. */
-  const rankFont = $derived(size === 'tiny' ? 36 : size === 'mid' ? 32 : 25);
-  const tight = $derived(label === '10' ? -0.06 : 0);
+  const L = $derived(faceLayout(cw, rank, ch));
+  const turn = (m: { x: number; y: number; s: number }): string => `rotate(180 ${m.x + m.s / 2} ${m.y + m.s / 2})`;
 </script>
 
-<svg class="face-svg" viewBox="0 0 100 140" style:color="var(--arc-suit-{suit})" aria-hidden="true" focusable="false">
-  {#snippet index(ox: number, oy: number)}
-    {#if size === 'tiny'}
-      <text class="rank" x={ox + 4} y={oy + 32} font-size={rankFont} letter-spacing="{tight}em">{label}</text>
-      <use href="#arc-su-{suit}" x={ox + (label === '10' ? 59 : 46)} y={oy + 8} width="30" height="30" />
-    {:else if size === 'mid'}
-      <text class="rank" x={ox + 4} y={oy + 29} font-size={rankFont} letter-spacing="{tight}em">{label}</text>
-      <use href="#arc-su-{suit}" x={ox + 4} y={oy + 34} width="23" height="23" />
-    {:else}
-      <text class="rank" x={ox + 4} y={oy + 24} font-size={rankFont} letter-spacing="{tight}em">{label}</text>
-      <use href="#arc-su-{suit}" x={ox + 3} y={oy + 27} width="17" height="17" />
-    {/if}
+<svg class="face-svg" viewBox="0 0 {L.w} {L.h}" style:color="var(--arc-suit-{suit})" aria-hidden="true" focusable="false">
+  {#snippet index()}
+    <text
+      class="rank"
+      x={L.rank.x}
+      y={L.rank.y}
+      font-size={L.rank.size}
+      textLength={L.rank.textLength}
+      lengthAdjust={L.rank.textLength ? 'spacingAndGlyphs' : undefined}>{L.rank.text}</text
+    >
+    <use href="#arc-su-{suit}" x={L.suit.x} y={L.suit.y} width={L.suit.s} height={L.suit.s} />
   {/snippet}
 
-  {@render index(0, 0)}
+  {@render index()}
+  {#if L.rotated}<g transform="rotate(180 {L.w / 2} {L.h / 2})">{@render index()}</g>{/if}
 
-  {#if size === 'full'}
-    <g transform="rotate(180 50 70)">{@render index(0, 0)}</g>
-    {#if court}
-      <rect class="panel" x="23" y="21" width="54" height="98" rx="5" fill="currentColor" fill-opacity="0.07" stroke="currentColor" stroke-width="1.6" />
-      <rect x="27" y="25" width="46" height="90" rx="3" fill="none" stroke="currentColor" stroke-opacity="0.45" stroke-width="0.8" />
-      <use href="#arc-su-{suit}" x="40" y="29" width="20" height="20" />
-      <use href="#arc-su-{suit}" x="40" y="91" width="20" height="20" transform="rotate(180 50 101)" />
-      <text class="court" x="50" y="89" text-anchor="middle" font-size="58">{label}</text>
-    {:else if rank === 0}
-      <use href="#arc-su-{suit}" x="25" y="45" width="50" height="50" />
-    {:else}
-      {#each pips as p, i (i)}
-        <use href="#arc-su-{suit}" x={p.x - 9} y={p.y - 9} width="18" height="18" transform={p.f ? `rotate(180 ${p.x} ${p.y})` : undefined} />
-      {/each}
-    {/if}
-  {:else if court}
-    <text class="court" x="52" y={size === 'tiny' ? 96 : 100} text-anchor="middle" font-size={size === 'tiny' ? 54 : 60}>{label}</text>
-    <use href="#arc-su-{suit}" x={size === 'tiny' ? 38 : 40} y={size === 'tiny' ? 102 : 105} width="24" height="24" />
-  {:else if size === 'tiny'}
-    <use href="#arc-su-{suit}" x="20" y="52" width="60" height="60" />
+  {#if L.frame}
+    {@const f = L.frame}
+    <rect class="panel" x={f.outer.x} y={f.outer.y} width={f.outer.w} height={f.outer.h} rx={f.r} fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-width={Math.max(1, L.w * 0.014)} />
+    <rect x={f.inner.x} y={f.inner.y} width={f.inner.w} height={f.inner.h} rx={f.r * 0.6} fill="none" stroke="currentColor" stroke-opacity="0.5" stroke-width={Math.max(0.6, L.w * 0.007)} />
+    <text class="court" x={f.letter.x} y={f.letter.y} text-anchor="middle" font-size={f.letter.size}>{f.letter.text}</text>
+    {#each f.marks as mk, i (i)}
+      <use href="#arc-su-{suit}" x={mk.x} y={mk.y} width={mk.s} height={mk.s} transform={mk.flip ? turn(mk) : undefined} />
+    {/each}
+  {:else if L.letter}
+    <text class="court" x={L.letter.x} y={L.letter.y} text-anchor="middle" font-size={L.letter.size}>{L.letter.text}</text>
+    {#if L.letterSuit}<use href="#arc-su-{suit}" x={L.letterSuit.x} y={L.letterSuit.y} width={L.letterSuit.s} height={L.letterSuit.s} />{/if}
+  {:else if L.big}
+    <use href="#arc-su-{suit}" x={L.big.x} y={L.big.y} width={L.big.s} height={L.big.s} />
   {:else}
-    <use href="#arc-su-{suit}" x="20" y="62" width="60" height="60" />
+    {#each L.pips as p, i (i)}
+      <use href="#arc-su-{suit}" x={p.x} y={p.y} width={p.s} height={p.s} transform={p.flip ? turn(p) : undefined} />
+    {/each}
   {/if}
 </svg>
 

@@ -85,6 +85,11 @@ export interface GameLogic<P = unknown, S = unknown> {
    */
   validate?(puzzle: P, state: unknown): state is S;
   /**
+   * Optional. Turn a saved state written under an older genVersion into the current shape, or return null to discard it.
+   * The shell calls it only for saves whose genVersion is lower than the current one.
+   */
+  migrate?(puzzle: P, state: unknown, fromGenVersion: number): S | null;
+  /**
    * Optional, for sandbox games whose saves only grow (alchemy's discoveries). When two devices both changed
    * a save, the shell stores merge(a, b) instead of letting the newer copy overwrite the other. Must be
    * commutative, associative and idempotent (a set union is). Puzzle games leave it out: last write wins.

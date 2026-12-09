@@ -2,34 +2,43 @@
   CardTable: the shared card table of the solitaire games.
 
   The game says WHERE every card is (a declarative list); the table makes everything move. Each card is ONE persistent
-  DOM element keyed by its id, placed with transform: translate3d, and a CSS transition glides it whenever its position
+  DOM element keyed by its id, placed with transform: translate, and a CSS transition glides it whenever its position
   changes: a move, an undo, a deal, an auto-move, a state adopted from another device. Dragging moves the real cards.
 
   PROPS
     cards      CardView[]   { id, rank 0..12, suit 0 spades 1 hearts 2 clubs 3 diamonds, up, x, y, z (0..999), pile, idx,
-                              delay? (ms before this card's next move starts: a staggered deal), hl? 'src'|'dst'|'cursor',
+                              delay? (ms before this card's next move starts: a staggered deal; ONE-SHOT, see types.ts),
+                              dur? (ms this card's next glide takes), hl? 'src'|'dst'|'cursor',
                               covered? (hidden under another card of a stacked pile: no shadow) }
                             ids are stable integers; the table orders its DOM by id and never re-orders it.
-    slots      SlotView[]   { key, x, y, kind 'empty'|'foundation'|'stock', suit?, label?, hl?, warn? }: outlined places,
-                            tappable (onslot). stock: draws a recycle arrow, and `label` floats over the pile as a count.
+    slots      SlotView[]   { key, x, y, kind 'empty'|'foundation'|'stock', suit?, label?, badge?, recycle?, hl?, warn? }:
+                            outlined places, tappable (onslot). stock draws a recycle arrow unless recycle === false; any
+                            slot floats `badge` over itself (a stock's `label` is a badge too).
     cw, ch     card size in px (ch = cw * 1.4: see CARD_RATIO in geometry.ts)
     geoKey     any value that changes when the geometry changes (resize, rotate): that update does NOT animate. A changed
                cw or ch counts too. The first render never animates either.
     locked     ignore all input (finished game, a scripted sequence running)
     grab(id)   ids that lift together when this card is pressed, bottom to top, or null when it cannot be picked up
     drops(ids) DropZone[] { key, x, y, w, h, lx, ly }: the legal destinations for those ids. The rect is the generous hit
-               area; lx/ly is where the first lifted card would land (a soft outline shows there while it is the pick).
-    ondrop(ids, key)  released over a legal zone (chosen by pickZone: the largest overlap of the first lifted card). Update
-               your state in this call: the cards glide from where they were let go to their resting place. Anywhere else
-               they glide home, silently.
-    ontap(id) / onslot(key)  a press and release without a drag, called on release.
+               area; lx/ly is where the first lifted card would land (an outline shows there while it is the pick).
+    ondrop(ids, key)  released over a legal zone (chosen by pickZone: the largest overlap of the first lifted card, which
+               must also beat the card's own resting place and cover about 30% of it). Update your state in this call: the
+               cards glide from where they were let go to their resting place. Anywhere else they glide home, silently.
+    ontap(id) / onslot(key)  a press and release without a drag, called on release. FORGIVING: a press on something that
+               cannot be lifted (stock, face-down card, empty place) is a tap however far the finger travels while it is
+               released within a few px of the pressed target; a lifted card whose whole gesture stayed within 14 px of its
+               start and under 350 ms is a tap too (ontap, not ondrop). The card lifts at 10 px (touch) / 4 px (mouse).
     onlift(ids) a drag began (haptics).
     bind:width / bind:height  the table's pixel size (the game lays out from it). testid, label.
   METHODS (bind:this)
     shake(ids)         a short horizontal shake of those cards
-    celebrate(delay?)  the win: cards leave their piles one by one, fall, bounce and leave sideways; CELEBRATE_MS in all
-                       (about 2.4 s) whatever the number of cards. Returns the milliseconds it will take (0 when skipped for
-                       prefers-reduced-motion). Input is ignored meanwhile; the cards are back on their piles afterwards.
+    settled()          Promise<void>: resolves when no glide or flip is pending (immediately under prefers-reduced-motion). It
+                       awaits Svelte's tick first, so call it right after update(): it sees the move just made.
+    celebrate(delay?)  the win: waits for every flight to settle, then cards leave their piles one by one (top card first),
+                       fall, bounce and leave sideways; CELEBRATE_MS in all (about 2.4 s) after `delay`. Returns the
+                       milliseconds that will take (not counting the wait for the last flight; 0 when skipped for
+                       prefers-reduced-motion). Survives a resize or a turn of the phone meanwhile. Input is ignored; the
+                       cards are back on their piles afterwards.
   A DEAL-IN: render the cards at the stock first, and in a later frame (two rAFs or a short timeout) render them in their
   places with `delay` staggered: the elements exist, then they move.
 
@@ -37,15 +46,14 @@
   slot-<key>; the table has data-testid={testid} (default "card-table").
 -->
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import type { Snippet } from 'svelte';
   import { settings } from '../settings.svelte';
-  import { unlockSound } from '../sound';
   import CardFace from './CardFace.svelte';
   import CardSprite from './CardSprite.svelte';
   import { CELEBRATE_MS, FALL_MS, LAUNCH_MS, fallFrames } from './celebrate';
-  import { FLIGHT_MS, cardName, dragThreshold, pickZone } from './geometry';
-  import type { CardView, DropZone, SlotView } from './types';
+  import { DROP_MIN_FRAC, FLIGHT_MS, FLIP_MS, cardName, dragThreshold, insideWithSlop, isTapGesture, pickZone } from './geometry';
+  import type { CardView, DropZone, Rect, SlotView } from './types';
 
   interface Props {
     cards: CardView[];
@@ -89,6 +97,9 @@
 
   const LIFT_Z = 5000;
   const FLY_Z = 1000;
+  const CELEB_Z = 2000;
+  /** A flight is "over" this long after its nominal end (a frame or two of slack). */
+  const SLACK = 60;
 
   let root = $state<HTMLDivElement>();
   const els = new Map<number, HTMLElement>();
@@ -113,38 +124,82 @@
   // ---- flights ------------------------------------------------------------------------------------------------
   /** A card that is changing position sits above the resting ones until it arrives (time-based, not transitionend). */
   let flying = $state.raw<Set<number>>(new Set());
+  /** Cards whose faces are turning: both faces and the 3D flip exist only while it lasts (a resting card draws one flat face). */
+  let flipping = $state.raw<Set<number>>(new Set());
+  /** The delay and duration of the move a card is making NOW. One-shot: gone as soon as the move is over. */
+  let armed = $state.raw<Map<number, { d: number; dur: number }>>(new Map());
+  /** A card waiting for its delay keeps the z it had; it flies above everything only when its own turn comes. */
+  let held = $state.raw<Map<number, number>>(new Map());
   let instant = $state(false);
   const flightEnd = new Map<number, number>();
-  const lastPos = new Map<number, { x: number; y: number }>();
+  const flipEnd = new Map<number, number>();
+  const armedNow = new Map<number, { d: number; dur: number }>();
+  const holdUntil = new Map<number, number>();
+  const holdZ = new Map<number, number>();
+  const lastCard = new Map<number, { x: number; y: number; up: boolean; z: number }>();
+  /** Cards that have ever been face up: only they draw a front face (a face-down card is one flat back). */
+  const seenUp = new Set<number>();
+  /** Cards just let go of a drag: whatever delay the game still sends, they do not wait. */
+  const released = new Set<number>();
+  let flipQueue: { id: number; to: boolean; d: number }[] = [];
+  let waiters: (() => void)[] = [];
   let lastGeo = '';
   let sweepTimer: ReturnType<typeof setTimeout> | undefined;
   let instantFrame = 0;
 
   function publish(): void {
     flying = new Set(flightEnd.keys());
+    flipping = new Set(flipEnd.keys());
+    armed = new Map(armedNow);
+    held = new Map(holdZ);
+  }
+  function wake(): void {
+    if (flightEnd.size || flipEnd.size) return;
+    const w = waiters;
+    waiters = [];
+    for (const r of w) r();
   }
   function scheduleSweep(): void {
     clearTimeout(sweepTimer);
-    if (flightEnd.size === 0) return;
     let min = Infinity;
     for (const e of flightEnd.values()) min = Math.min(min, e);
+    for (const e of flipEnd.values()) min = Math.min(min, e);
+    for (const e of holdUntil.values()) min = Math.min(min, e);
+    if (min === Infinity) return;
     sweepTimer = setTimeout(sweep, Math.max(16, min - performance.now()));
   }
   function sweep(): void {
     const now = performance.now();
     let changed = false;
-    for (const [id, e] of flightEnd) {
-      if (e <= now) {
-        flightEnd.delete(id);
-        changed = true;
-      }
+    const done = (m: Map<number, number>): number[] => {
+      const out: number[] = [];
+      for (const [id, e] of m) if (e <= now) out.push(id);
+      for (const id of out) m.delete(id);
+      return out;
+    };
+    const f = done(flightEnd);
+    const g = done(flipEnd);
+    for (const id of done(holdUntil)) {
+      holdZ.delete(id);
+      changed = true;
+    }
+    for (const id of [...f, ...g]) {
+      changed = true;
+      if (!flightEnd.has(id) && !flipEnd.has(id)) armedNow.delete(id); // the move is over: nothing stays on a resting card
     }
     if (changed) publish();
+    wake();
     scheduleSweep();
   }
-  function markFlying(ids: Iterable<number>, delay = 0): void {
-    const end = performance.now() + delay + FLIGHT_MS + 60;
-    for (const id of ids) flightEnd.set(id, end);
+  /** A card that leaves a drag (or a cancelled one) flies home above the resting cards, never waiting. */
+  function markFlying(ids: Iterable<number>): void {
+    const end = performance.now() + FLIGHT_MS + SLACK;
+    for (const id of ids) {
+      flightEnd.set(id, end);
+      armedNow.delete(id);
+      holdUntil.delete(id);
+      holdZ.delete(id);
+    }
     publish();
     scheduleSweep();
   }
@@ -153,8 +208,10 @@
     const list = cards;
     const g = `${String(geoKey)}|${cw}|${ch}`;
     untrack(() => {
-      const geoChanged = lastGeo !== '' && g !== lastGeo;
+      // the first geometry (cards that did not exist yet) needs no jump, and must not hold the transitions of a deal-in off
+      const geoChanged = lastGeo !== '' && g !== lastGeo && lastCard.size > 0;
       lastGeo = g;
+      let any = false;
       if (geoChanged) {
         // a resize or a turn of the phone: everything jumps to its new place, nothing glides
         instant = true;
@@ -163,42 +220,103 @@
           instantFrame = requestAnimationFrame(() => (instant = false));
         });
         flightEnd.clear();
-        publish();
+        flipEnd.clear();
+        armedNow.clear();
+        holdUntil.clear();
+        holdZ.clear();
+        flipQueue = [];
+        if (celebAnims.size) rebuildShow(list);
+        any = true;
       }
       const now = performance.now();
-      let moved = false;
       for (const c of list) {
-        const p = lastPos.get(c.id);
-        if (p && !geoChanged && (p.x !== c.x || p.y !== c.y)) {
-          flightEnd.set(c.id, now + (c.delay ?? 0) + FLIGHT_MS + 60);
-          moved = true;
+        if (c.up) seenUp.add(c.id);
+        const p = lastCard.get(c.id);
+        if (!p) {
+          lastCard.set(c.id, { x: c.x, y: c.y, up: c.up, z: c.z });
+          continue;
         }
-        if (p) {
-          p.x = c.x;
-          p.y = c.y;
-        } else lastPos.set(c.id, { x: c.x, y: c.y });
+        if (!geoChanged) {
+          const moved = p.x !== c.x || p.y !== c.y;
+          const flipped = p.up !== c.up;
+          if (moved || flipped) {
+            // the delay and duration belong to THIS change only
+            const d = released.has(c.id) ? 0 : Math.max(0, c.delay ?? 0);
+            const dur = c.dur && c.dur > 0 ? c.dur : FLIGHT_MS;
+            armedNow.set(c.id, { d, dur });
+            if (moved) {
+              flightEnd.set(c.id, now + d + dur + SLACK);
+              if (d > 0) {
+                holdZ.set(c.id, p.z);
+                holdUntil.set(c.id, now + d);
+              } else {
+                holdZ.delete(c.id);
+                holdUntil.delete(c.id);
+              }
+            }
+            if (flipped) {
+              flipEnd.set(c.id, now + d + FLIP_MS + SLACK);
+              flipQueue.push({ id: c.id, to: c.up, d });
+            }
+            any = true;
+          }
+        }
+        p.x = c.x;
+        p.y = c.y;
+        p.up = c.up;
+        p.z = c.z;
       }
-      if (lastPos.size > list.length) {
+      if (lastCard.size > list.length) {
         const live = new Set(list.map((c) => c.id));
-        for (const id of lastPos.keys()) if (!live.has(id)) lastPos.delete(id);
+        for (const id of lastCard.keys()) if (!live.has(id)) lastCard.delete(id);
       }
-      if (moved) {
+      if (any) {
         publish();
         scheduleSweep();
+        wake();
       }
     });
   });
+
+  // the 3D turn of a card is a Web Animation started right after the DOM shows the new face (the resting card has no 3D at all)
+  $effect(() => {
+    void cards;
+    untrack(() => {
+      const todo = flipQueue;
+      if (!todo.length) return;
+      flipQueue = [];
+      if (reduced()) return;
+      for (const f of todo) {
+        const fe = els.get(f.id)?.querySelector<HTMLElement>('.flip');
+        if (!fe) continue;
+        for (const a of fe.getAnimations()) a.cancel();
+        const turn = (deg: number): string => `perspective(800px) rotateY(${deg}deg)`;
+        fe.animate([{ transform: turn(f.to ? 180 : 0) }, { transform: turn(f.to ? 0 : 180) }], { duration: FLIP_MS, delay: f.d, easing: 'ease-in-out', fill: 'backwards' });
+      }
+    });
+  });
+
+  /** Resolves when no glide or flip is pending. Awaits Svelte's tick first, so it sees a move made just before. */
+  export async function settled(): Promise<void> {
+    await tick();
+    if (reduced() || (flightEnd.size === 0 && flipEnd.size === 0)) return;
+    await new Promise<void>((res) => waiters.push(res));
+  }
 
   // ---- pointer: tap and drag ----------------------------------------------------------------------------------
   interface Press {
     pid: number;
     x0: number;
     y0: number;
+    t0: number;
     type: string;
     id: number | null;
     slot: string | null;
     ids: number[] | null;
-    moved: boolean;
+    /** What was pressed (table px): a tap on something that cannot be lifted must end on it. */
+    target: Rect;
+    /** The farthest the pointer got from where it went down. */
+    maxDist: number;
     dragging: boolean;
     baseX: number;
     baseY: number;
@@ -216,9 +334,14 @@
   }
 
   function down(e: PointerEvent): void {
-    if (inputOff() || press || !e.isPrimary || !root) return;
+    if (inputOff() || !e.isPrimary || !root) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if ((e.target as Element).closest('button, [data-noinput]')) return; // the game's own controls over the table
+    if (press) {
+      // a pointerdown while a press is open means its release was lost: drop the stale press and carry on
+      press = null;
+      cancelDrag();
+    }
     // What was pressed is decided from where the cards ARE (the declared positions), not from the DOM under the finger:
     // a card still flying away from a pile must not swallow the next tap on that pile (drawing from the stock fast).
     const tr = root.getBoundingClientRect();
@@ -231,18 +354,19 @@
     }
     const slot = hit ? undefined : slots.find((s) => px >= s.x && px < s.x + cw && py >= s.y && py < s.y + ch);
     if (!hit && !slot) return;
-    unlockSound(); // the first gesture is what lets the browser start audio
     const id = hit ? hit.id : null;
     const got = id !== null ? grab(id) : null;
     press = {
       pid: e.pointerId,
       x0: e.clientX,
       y0: e.clientY,
+      t0: performance.now(),
       type: e.pointerType,
       id,
       slot: slot ? slot.key : null,
       ids: got && got.length ? got : null,
-      moved: false,
+      target: hit ? { x: hit.x, y: hit.y, w: cw, h: ch } : { x: slot!.x, y: slot!.y, w: cw, h: ch },
+      maxDist: 0,
       dragging: false,
       baseX: 0,
       baseY: 0,
@@ -260,7 +384,7 @@
     const first = byId.get(ids[0]!);
     const el = els.get(ids[0]!);
     if (!first || !el || !root) {
-      p.moved = true;
+      p.ids = null; // cannot be lifted after all: it stays a tap
       return;
     }
     // Keep the exact grab offset even when the card is mid-flight: measure where it IS, not where it is going.
@@ -270,7 +394,12 @@
     p.baseY = r.top - tr.top - first.y;
     p.zones = drops(ids);
     p.dragging = true;
-    for (const id of ids) flightEnd.delete(id);
+    for (const id of ids) {
+      flightEnd.delete(id);
+      armedNow.delete(id);
+      holdUntil.delete(id);
+      holdZ.delete(id);
+    }
     publish();
     dragIds = new Set(ids);
     dragDx = p.baseX + (e.clientX - p.x0);
@@ -283,24 +412,24 @@
   function updateHover(p: Press): void {
     const first = byId.get(p.ids![0]!);
     if (!first) return;
-    const z = pickZone(p.zones, { x: first.x + dragDx, y: first.y + dragDy, w: cw, h: ch });
+    const z = pickZone(p.zones, { x: first.x + dragDx, y: first.y + dragDy, w: cw, h: ch }, DROP_MIN_FRAC, { x: first.x, y: first.y, w: cw, h: ch });
     if (z?.key !== hover?.key) hover = z;
   }
 
   function move(e: PointerEvent): void {
     const p = press;
     if (!p || p.pid !== e.pointerId) return;
+    const dist = Math.hypot(e.clientX - p.x0, e.clientY - p.y0);
+    if (dist > p.maxDist) p.maxDist = dist;
     if (p.dragging) {
       dragDx = p.baseX + (e.clientX - p.x0);
       dragDy = p.baseY + (e.clientY - p.y0);
       updateHover(p);
       return;
     }
-    if (p.moved) return;
-    // No long-press step and no dead time: past the threshold it is a drag, however long the finger rested first.
-    if (Math.hypot(e.clientX - p.x0, e.clientY - p.y0) < dragThreshold(p.type)) return;
-    if (p.ids) startDrag(p, e);
-    else p.moved = true;
+    // Only something that can be lifted ever becomes a drag. No long-press step and no dead time: past the threshold the
+    // card follows the finger at once, and the release decides whether the whole gesture was really a tap.
+    if (p.ids && dist >= dragThreshold(p.type)) startDrag(p, e);
   }
 
   function release(e: PointerEvent): void {
@@ -311,32 +440,51 @@
     }
   }
 
+  /** The lifted cards are let go (dropped, tapped or cancelled): they fly home above the resting cards, never waiting. */
+  function endDrag(): number[] {
+    const ids = dragIds ? [...dragIds] : [];
+    for (const id of ids) released.add(id);
+    setTimeout(() => {
+      for (const id of ids) released.delete(id);
+    }, 0);
+    markFlying(ids);
+    dragIds = null;
+    hover = null;
+    dragDx = dragDy = 0;
+    return ids;
+  }
+
   function up(e: PointerEvent): void {
     const p = press;
     if (!p || p.pid !== e.pointerId) return;
     press = null;
     release(e);
     if (p.dragging) {
-      const ids = p.ids!;
       const z = hover;
-      markFlying(ids); // whether it lands or goes home, it flies above the resting cards
-      dragIds = null;
-      hover = null;
-      dragDx = dragDy = 0;
-      if (z && !inputOff()) ondrop?.(ids, z.key);
+      const tap = isTapGesture(p.maxDist, performance.now() - p.t0);
+      const ids = endDrag();
+      if (inputOff()) return;
+      if (tap) {
+        // a short, quick gesture is a tap that happened to lift the card: it goes home and the tap is played
+        if (p.id !== null) ontap?.(p.id);
+        return;
+      }
+      if (z) ondrop?.(ids, z.key);
       return;
     }
-    if (p.moved || inputOff()) return;
+    if (inputOff()) return;
+    if (!p.ids && root) {
+      // nothing to lift: it is a tap however far the finger travelled, as long as it ends on what was pressed
+      const tr = root.getBoundingClientRect();
+      if (!insideWithSlop(e.clientX - tr.left, e.clientY - tr.top, p.target)) return;
+    }
     if (p.id !== null) ontap?.(p.id);
     else if (p.slot !== null) onslot?.(p.slot);
   }
 
   function cancelDrag(): void {
     if (!dragIds) return;
-    markFlying(dragIds);
-    dragIds = null;
-    hover = null;
-    dragDx = dragDy = 0;
+    endDrag();
   }
 
   function cancel(e: PointerEvent): void {
@@ -344,6 +492,14 @@
     if (!p || p.pid !== e.pointerId) return;
     press = null;
     release(e);
+    cancelDrag();
+  }
+
+  /** The browser took the pointer away without a pointerup (it comes after a normal pointerup too, when press is already null). */
+  function lost(e: PointerEvent): void {
+    const p = press;
+    if (!p || p.pid !== e.pointerId) return;
+    press = null;
     cancelDrag();
   }
 
@@ -385,13 +541,16 @@
   }
 
   let celebOrder = $state.raw<Map<number, number> | null>(null);
-  let celebAnims: Animation[] = [];
+  const celebAnims = new Map<number, Animation>();
   let celebTimer: ReturnType<typeof setTimeout> | undefined;
+  let celebToken = 0;
+  let celebDelay = 0;
 
   function endCelebration(): void {
     clearTimeout(celebTimer);
-    for (const a of celebAnims) a.cancel();
-    celebAnims = [];
+    celebToken++;
+    for (const a of celebAnims.values()) a.cancel();
+    celebAnims.clear();
     if (celebOrder) {
       // the cards are back on their piles: fade them in rather than popping
       for (const id of celebOrder.keys()) els.get(id)?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' });
@@ -400,31 +559,68 @@
     celebrating = false;
   }
 
-  export function celebrate(startDelay = 0): number {
-    if (celebrating || reduced() || !root) return 0;
+  /** One card's fall from where the table declares it, on the table as it is NOW. */
+  function fallOf(c: CardView, i: number, n: number, startDelay: number): Animation | null {
+    const el = els.get(c.id);
+    if (!el || !root) return null;
+    const frames = fallFrames({ x0: c.x, y0: c.y, cw, ch, W: root.clientWidth, H: root.clientHeight, seed: c.id });
+    return el.animate(
+      frames.map((f) => ({ offset: f.offset, transform: `translate3d(${f.x.toFixed(1)}px, ${f.y.toFixed(1)}px, 0) rotate(${f.rot.toFixed(1)}deg)` })),
+      { duration: FALL_MS, delay: startDelay + (n > 1 ? (i * LAUNCH_MS) / (n - 1) : 0), easing: 'linear', fill: 'forwards' },
+    );
+  }
+
+  /** The table changed size while the cards were falling: rebuild every fall on the new geometry, at the same moment of the show. */
+  function rebuildShow(list: CardView[]): void {
+    const order = celebOrder;
+    if (!order) return;
+    const n = order.size;
+    const rebuilt = new Map<number, Animation>();
+    for (const c of list) {
+      const i = order.get(c.id);
+      const old = celebAnims.get(c.id);
+      if (i === undefined || !old) continue;
+      const t = old.currentTime;
+      old.cancel();
+      const a = fallOf(c, i, n, celebDelay);
+      if (!a) continue;
+      if (t !== null) a.currentTime = t;
+      rebuilt.set(c.id, a);
+    }
+    celebAnims.clear();
+    for (const [id, a] of rebuilt) celebAnims.set(id, a);
+  }
+
+  function startShow(startDelay: number): void {
+    if (!root) return;
     const list = untrack(() => ordered);
     // kings first, then queens ...; within a rank by pile then id: the same order every time
     const seq = [...list].sort((a, b) => b.rank - a.rank || (a.pile < b.pile ? -1 : a.pile > b.pile ? 1 : 0) || a.id - b.id);
-    const W = root.clientWidth;
-    const H = root.clientHeight;
-    celebrating = true;
-    cancelDrag();
-    press = null;
     const order = new Map<number, number>();
     seq.forEach((c, i) => order.set(c.id, i));
+    holdUntil.clear();
+    holdZ.clear();
+    publish();
     celebOrder = order;
+    celebDelay = startDelay;
     const n = seq.length;
     seq.forEach((c, i) => {
-      const el = els.get(c.id);
-      if (!el) return;
-      const frames = fallFrames({ x0: c.x, y0: c.y, cw, ch, W, H, seed: c.id });
-      const a = el.animate(
-        frames.map((f) => ({ offset: f.offset, transform: `translate3d(${f.x.toFixed(1)}px, ${f.y.toFixed(1)}px, 0) rotate(${f.rot.toFixed(1)}deg)` })),
-        { duration: FALL_MS, delay: startDelay + (n > 1 ? (i * LAUNCH_MS) / (n - 1) : 0), easing: 'linear', fill: 'forwards' },
-      );
-      celebAnims.push(a);
+      const a = fallOf(c, i, n, startDelay);
+      if (a) celebAnims.set(c.id, a);
     });
     celebTimer = setTimeout(endCelebration, startDelay + CELEBRATE_MS + 120);
+  }
+
+  export function celebrate(startDelay = 0): number {
+    if (celebrating || reduced() || !root) return 0;
+    celebrating = true; // input is off at once
+    cancelDrag();
+    press = null;
+    const token = ++celebToken;
+    // the show starts from where the cards REST: after the last flight (the winning card's) has landed
+    void settled().then(() => {
+      if (token === celebToken && celebrating) startShow(startDelay);
+    });
     return startDelay + CELEBRATE_MS;
   }
 
@@ -432,15 +628,24 @@
     clearTimeout(sweepTimer);
     clearTimeout(celebTimer);
     cancelAnimationFrame(instantFrame);
-    for (const a of celebAnims) a.cancel();
-    celebAnims = [];
+    celebToken++;
+    for (const a of celebAnims.values()) a.cancel();
+    celebAnims.clear();
+    wake();
+    const w = waiters;
+    waiters = [];
+    for (const r of w) r();
   });
 
   // ---- view helpers -------------------------------------------------------------------------------------------
   const zOf = (c: CardView, lifted: boolean, fly: boolean): number => {
     const co = celebOrder;
-    if (co) return 2000 + (co.get(c.id) ?? 0);
-    return lifted ? LIFT_Z + c.z : fly ? FLY_Z + c.z : c.z;
+    // the next card to leave is on top: each pile shows its real top card and loses cards from the top
+    if (co) return CELEB_Z + (co.size - 1 - (co.get(c.id) ?? 0));
+    if (lifted) return LIFT_Z + c.z;
+    const h = held.get(c.id);
+    if (h !== undefined) return h; // still waiting for its own delay: it has not left yet
+    return fly ? FLY_Z + c.z : c.z;
   };
 </script>
 
@@ -462,56 +667,63 @@
   style:--ch="{ch}px"
   style:--r="{(cw * 0.08).toFixed(2)}px"
   style:--edge="{Math.max(1.5, cw * 0.03).toFixed(2)}px"
+  style:--fly="{FLIGHT_MS}ms"
+  style:--flip="{FLIP_MS}ms"
   onpointerdown={down}
   onpointermove={move}
   onpointerup={up}
   onpointercancel={cancel}
+  onlostpointercapture={lost}
   oncontextmenu={(e) => e.preventDefault()}
   ondragstart={(e) => e.preventDefault()}
 >
   <CardSprite />
 
   {#each slots as s (s.key)}
+    {@const badge = s.badge ?? (s.kind === 'stock' ? s.label : undefined)}
     <div
       class="slot {s.kind}"
       class:warn={s.warn}
       class:hl-src={s.hl === 'src'}
       class:hl-dst={s.hl === 'dst'}
       class:hl-cursor={s.hl === 'cursor'}
-      style:transform="translate3d({s.x}px, {s.y}px, 0)"
+      style:transform="translate({s.x}px, {s.y}px)"
       data-slot={s.key}
       data-testid="slot-{s.key}"
     >
       {#if s.kind === 'stock'}
-        <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><use href="#arc-recycle" /></svg>
+        {#if s.recycle !== false}<svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><use href="#arc-recycle" /></svg>{/if}
       {:else if s.kind === 'foundation' && s.suit !== undefined && !s.label}
         <svg class="mark suit" viewBox="0 0 24 24" aria-hidden="true"><use href="#arc-su-{s.suit}" /></svg>
       {/if}
       {#if s.label && s.kind !== 'stock'}<span class="text">{s.label}</span>{/if}
     </div>
-    {#if s.kind === 'stock' && s.label}
-      <div class="badge" data-testid="badge-{s.key}" style:transform="translate3d({s.x}px, {s.y}px, 0)" aria-hidden="true"><span>{s.label}</span></div>
+    {#if badge}
+      <div class="badge" data-testid="badge-{s.key}" style:transform="translate({s.x}px, {s.y}px)" aria-hidden="true"><span>{badge}</span></div>
     {/if}
   {/each}
 
   {#if hover && dragIds}
-    <div class="landing" style:transform="translate3d({hover.lx}px, {hover.ly}px, 0)"></div>
+    <div class="landing" style:transform="translate({hover.lx}px, {hover.ly}px)"></div>
   {/if}
 
   {#each ordered as c (c.id)}
     {@const lifted = !!dragIds && dragIds.has(c.id)}
     {@const fly = flying.has(c.id)}
-    {@const d = lifted ? 0 : (c.delay ?? 0)}
+    {@const turning = flipping.has(c.id)}
+    {@const a = lifted ? undefined : armed.get(c.id)}
     <div
       class="card"
       class:up={c.up}
       class:lifted
       class:covered={c.covered}
+      class:flipping={turning}
       class:moving={lifted || fly}
       use:reg={c.id}
-      style:transform="translate3d({c.x + (lifted ? dragDx : 0)}px, {c.y + (lifted ? dragDy : 0)}px, 0)"
+      style:transform="translate({c.x + (lifted ? dragDx : 0)}px, {c.y + (lifted ? dragDy : 0)}px)"
       style:z-index={zOf(c, lifted, fly)}
-      style:transition-delay="{d}ms"
+      style:transition-delay="{a ? a.d : 0}ms"
+      style:--fly={a && a.dur !== FLIGHT_MS ? `${a.dur}ms` : undefined}
       data-testid="card-{c.id}"
       data-id={c.id}
       data-pile={c.pile}
@@ -524,8 +736,8 @@
       <div class="lift">
         <div class="sh"></div>
         <div class="shk">
-          <div class="flip" style:transition-delay="{d}ms">
-            <div class="face front"><CardFace rank={c.rank} suit={c.suit} {cw} /></div>
+          <div class="flip">
+            {#if c.up || turning || seenUp.has(c.id)}<div class="face front"><CardFace rank={c.rank} suit={c.suit} {cw} {ch} /></div>{/if}
             <div class="face back"><div class="weave"></div></div>
           </div>
         </div>
@@ -544,8 +756,6 @@
     --felt-b: #1c6b64;
     --felt-c: #0f4743;
     --rim: rgb(255 255 255 / 0.3);
-    --fly: 200ms;
-    --flip: 180ms;
     --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
     --paper: #fcfbf6;
     --arc-suit-0: #1a1e22;
@@ -650,17 +860,21 @@
     text-align: center;
     font-variant-numeric: tabular-nums;
   }
+  /* where the lifted cards would land: a bright outline with a glow, above the resting cards so it reads on paper as well as felt */
   .landing {
     position: absolute;
     left: 0;
     top: 0;
     width: var(--cw);
     height: var(--ch);
-    z-index: 900;
+    z-index: 4000;
     pointer-events: none;
     border-radius: var(--r);
-    border: var(--edge) solid rgb(255 255 255 / 0.8);
-    background: rgb(255 255 255 / 0.16);
+    border: max(3px, var(--edge)) solid #8fe6ff;
+    background: rgb(143 230 255 / 0.2);
+    box-shadow:
+      0 0 0 1.5px rgb(0 40 60 / 0.55),
+      0 0 16px 4px rgb(143 230 255 / 0.65);
   }
 
   /* ---- cards ---- */
@@ -671,7 +885,7 @@
     width: var(--cw);
     height: var(--ch);
     cursor: pointer;
-    /* only transform ever animates: the position */
+    /* only transform ever animates: the position (--fly and --flip come from geometry.ts through the style attribute) */
     transition: transform var(--fly) var(--ease);
   }
   .card.moving {
@@ -680,8 +894,7 @@
   .card.lifted {
     transition: none;
   }
-  .table.instant .card,
-  .table.instant .flip {
+  .table.instant .card {
     transition: none;
   }
   .lift {
@@ -710,14 +923,19 @@
     position: absolute;
     inset: 0;
   }
+  /*
+    A resting card is flat: one face, no 3D, no compositor layer of its own. The 3D turn exists only while .flipping (a Web
+    Animation on .flip, started by the script), and its resting state equals the animation's last frame.
+  */
   .flip {
     position: absolute;
     inset: 0;
+  }
+  .card.flipping .flip {
     transform-style: preserve-3d;
     transform: perspective(800px) rotateY(0deg);
-    transition: transform var(--flip) ease-in-out;
   }
-  .card:not(.up) .flip {
+  .card.flipping:not(.up) .flip {
     transform: perspective(800px) rotateY(180deg);
   }
   .face {
@@ -725,12 +943,18 @@
     inset: 0;
     border-radius: var(--r);
     overflow: hidden;
-    backface-visibility: hidden;
-    -webkit-backface-visibility: hidden;
     /* a thin edge and a soft shadow; box-shadow, never filter */
     box-shadow:
       0 0 0 0.6px rgb(0 0 0 / 0.38),
       0 1px 2px rgb(0 0 0 / 0.32);
+  }
+  .card.flipping .face {
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+  }
+  .card:not(.flipping).up .back,
+  .card:not(.flipping):not(.up) .front {
+    display: none;
   }
   .card.covered .face {
     box-shadow: none;
@@ -738,8 +962,10 @@
   .front {
     background: var(--paper);
   }
-  .back {
+  .card.flipping .back {
     transform: rotateY(180deg);
+  }
+  .back {
     background: #1d5f8f;
     border: calc(var(--cw) * 0.045) solid var(--paper);
   }
@@ -797,7 +1023,6 @@
 
   @media (prefers-reduced-motion: reduce) {
     .card,
-    .flip,
     .lift,
     .sh {
       transition-duration: 0.01ms !important;

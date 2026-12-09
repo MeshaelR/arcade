@@ -1,27 +1,28 @@
 /**
- * The traditional pip layouts, on the card's 100 x 140 grid. Each entry is a pip's centre; `f` marks the pips of the
- * lower half, which stand on their heads. The ace is a single big pip (drawn larger by the face).
+ * The traditional pip layouts. A pip is one of three columns (L, C, R: the card face puts them at 28%, 50% and 72% of the
+ * width) and a row `t` from 0 (top of the pip region) to 1 (bottom). `f` marks the lower half, which stands on its head
+ * as on a real card. The ace is one big pip in the middle. Positions are fractions, so the face scales them to its own
+ * pip region (see faceLayout.ts).
  */
 export interface Pip {
-  x: number;
-  y: number;
+  /** 0 left column, 1 centre, 2 right column. */
+  c: 0 | 1 | 2;
+  /** 0 = top row .. 1 = bottom row of the region. */
+  t: number;
   f?: true;
 }
-const L = 34;
-const C = 50;
-const R = 66;
-const pair = (y: number, f?: true): Pip[] => [f ? { x: L, y, f } : { x: L, y }, f ? { x: R, y, f } : { x: R, y }];
-const one = (y: number, f?: true): Pip => (f ? { x: C, y, f } : { x: C, y });
+const pair = (t: number, f?: true): Pip[] => [f ? { c: 0, t, f } : { c: 0, t }, f ? { c: 2, t, f } : { c: 2, t }];
+const one = (t: number, f?: true): Pip => (f ? { c: 1, t, f } : { c: 1, t });
 
 export const PIPS: readonly (readonly Pip[])[] = [
-  [one(70)], // ace
-  [one(34), one(106, true)],
-  [one(34), one(70), one(106, true)],
-  [...pair(34), ...pair(106, true)],
-  [...pair(34), one(70), ...pair(106, true)],
-  [...pair(34), ...pair(70), ...pair(106, true)],
-  [...pair(34), one(52), ...pair(70), ...pair(106, true)],
-  [...pair(34), one(52), ...pair(70), one(88, true), ...pair(106, true)],
-  [...pair(34), ...pair(57), one(70), ...pair(83, true), ...pair(106, true)],
-  [...pair(34), one(45.5), ...pair(57), ...pair(83, true), one(94.5, true), ...pair(106, true)],
+  [one(0.5)], // ace
+  [one(0), one(1, true)],
+  [one(0), one(0.5), one(1, true)],
+  [...pair(0), ...pair(1, true)],
+  [...pair(0), one(0.5), ...pair(1, true)],
+  [...pair(0), ...pair(0.5), ...pair(1, true)],
+  [...pair(0), one(0.25), ...pair(0.5), ...pair(1, true)],
+  [...pair(0), one(0.25), ...pair(0.5), one(0.75, true), ...pair(1, true)],
+  [...pair(0), ...pair(1 / 3), one(0.5), ...pair(2 / 3, true), ...pair(1, true)],
+  [...pair(0), one(1 / 6), ...pair(1 / 3), ...pair(2 / 3, true), one(5 / 6, true), ...pair(1, true)],
 ];
