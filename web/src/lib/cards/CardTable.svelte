@@ -8,7 +8,8 @@
   PROPS
     cards      CardView[]   { id, rank 0..12, suit 0 spades 1 hearts 2 clubs 3 diamonds, up, x, y, z (0..999), pile, idx,
                               delay? (ms before this card's next move starts: a staggered deal; ONE-SHOT, see types.ts),
-                              dur? (ms this card's next glide takes), hl? 'src'|'dst'|'cursor',
+                              dur? (ms this card's next glide takes), hl? 'src'|'dst'|'cursor'|'bad',
+                              dim? (a veil on the face and the default cursor: cannot be picked up),
                               covered? (hidden under another card of a stacked pile: no shadow) }
                             ids are stable integers; the table orders its DOM by id and never re-orders it.
     slots      SlotView[]   { key, x, y, kind 'empty'|'foundation'|'stock', suit?, label?, badge?, recycle?, hl?, warn? }:
@@ -687,6 +688,7 @@
       class:hl-src={s.hl === 'src'}
       class:hl-dst={s.hl === 'dst'}
       class:hl-cursor={s.hl === 'cursor'}
+      class:hl-bad={s.hl === 'bad'}
       style:transform="translate({s.x}px, {s.y}px)"
       data-slot={s.key}
       data-testid="slot-{s.key}"
@@ -717,6 +719,7 @@
       class:up={c.up}
       class:lifted
       class:covered={c.covered}
+      class:dim={c.dim}
       class:flipping={turning}
       class:moving={lifted || fly}
       use:reg={c.id}
@@ -833,7 +836,14 @@
   }
   .slot.warn {
     border-color: #ff9d8f;
-    background: rgb(255 120 100 / 0.14);
+    background: rgb(255 120 100 / 0.3);
+    animation: warn-flash 0.45s ease-in-out 2;
+  }
+  @keyframes warn-flash {
+    50% {
+      background: rgb(255 120 100 / 0.5);
+      box-shadow: 0 0 0 3px rgb(255 157 143 / 0.9);
+    }
   }
   .badge {
     position: absolute;
@@ -959,6 +969,17 @@
   .card.covered .face {
     box-shadow: none;
   }
+  /* a face that cannot be picked up: a light veil over the paper, nothing moves */
+  .card.dim {
+    cursor: default;
+  }
+  .card.dim .front::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: rgb(8 24 36 / 0.24);
+    pointer-events: none;
+  }
   .front {
     background: var(--paper);
   }
@@ -1000,6 +1021,13 @@
     box-shadow: 0 0 0 3px #fff;
     animation: none;
   }
+  /* a refused move: red, steady (the shake is motion, this is not) */
+  .hl-bad {
+    box-shadow:
+      0 0 0 3px #ff5a4a,
+      0 0 12px 3px rgb(255 90 74 / 0.75);
+    animation: none;
+  }
   .slot.hl-src {
     box-shadow:
       0 0 0 3px #ffd75e,
@@ -1014,6 +1042,11 @@
   }
   .slot.hl-cursor {
     box-shadow: 0 0 0 3px #fff;
+  }
+  .slot.hl-bad {
+    box-shadow:
+      0 0 0 3px #ff5a4a,
+      0 0 12px 3px rgb(255 90 74 / 0.75);
   }
   @keyframes pulse {
     50% {
@@ -1030,7 +1063,8 @@
     }
     .hl,
     .slot.hl-src,
-    .slot.hl-dst {
+    .slot.hl-dst,
+    .slot.warn {
       animation: none;
     }
   }

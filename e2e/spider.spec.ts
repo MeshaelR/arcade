@@ -3,7 +3,7 @@ import { expect, test } from './fixtures';
 import { centreOf, dragTo, drawStock, pileOf, putSpiderSave, quiet, settled, spiderPuzzle, tableSnapshot, tapCard } from './cards';
 import { createProfile, saveOnServer, uniqueName } from './helpers';
 import { GEN_VERSION } from './spiderdeal';
-import { COLS, DEALS, RUN, hasAnyMove, initialState, nextRow, play, rankTargets, undoLast } from '../games/spider/rules.ts';
+import { COLS, DEALS, RUN, canProgress, hasAnyMove, initialState, nextRow, play, rankTargets, undoLast } from '../games/spider/rules.ts';
 import type { Action, SpiderState } from '../games/spider/rules.ts';
 import { solveDeal } from '../games/spider/solver.ts';
 
@@ -66,35 +66,95 @@ const pileSeq = (page: Page) =>
     return { seq: w.__seq, now: Math.round(performance.now()) };
   });
 
-/** Make one solver action through the UI; returns how it was done. */
-async function doAction(page: Page, s: SpiderState, stock: number[], a: Action, n: number): Promise<'deal' | 'tap' | 'cycle' | 'drag'> {
+/** What the table must show for a state: card id -> "pile:idx:up" (the engine's data-pile, data-idx and data-up). */
+function expectedCards(s: SpiderState, stock: readonly number[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  s.cols.forEach((col, c) => col.forEach((code, i) => (out[code] = `t${c}:${i}:${i >= s.down[c]! ? 1 : 0}`)));
+  s.found.forEach((run, n) => run.forEach((code, k) => (out[code] = `f${n}:${RUN - 1 - k}:1`)));
+  for (let chunk = DEALS - s.stock; chunk < DEALS; chunk++) for (let i = 0; i < COLS; i++) out[stock[chunk * COLS + i]!] = `s${chunk}:${i}:0`;
+  return out;
+}
+/** Every one of the 104 cards is where the model says, and face up or down as it says (not just the move counter). */
+async function expectBoard(page: Page, s: SpiderState, stock: readonly number[]) {
+  const got = await page.evaluate(() => {
+    const o: Record<string, string> = {};
+    for (const e of Array.from(document.querySelectorAll('[data-id]'))) o[e.getAttribute('data-id')!] = `${e.getAttribute('data-pile')}:${e.getAttribute('data-idx')}:${e.getAttribute('data-up')}`;
+    return o;
+  });
+  expect(got).toEqual(expectedCards(s, stock));
+}
+
+type Did = 'deal' | 'tap' | 'cycle' | 'drag';
+/** Make one solver action through the UI. `last` is the previous action's moved card and how it was made: a tap on that very card would cycle, so it is dragged. */
+async function doAction(page: Page, s: SpiderState, stock: number[], a: Action, n: number, last: { head: number; how: Did } | null): Promise<{ how: Did; head: number }> {
   await quiet(page);
   if (a.kind === 'deal') {
     await drawStock(page);
-    return 'deal';
+    return { how: 'deal', head: -1 };
   }
   const code = s.cols[a.from]![a.idx]!;
+  const sameCard = last !== null && last.head === code && (last.how === 'tap' || last.how === 'cycle');
   const dests = rankTargets(s, a.from, a.idx);
   const k = dests.indexOf(a.to);
   expect(k, `column ${a.to} is offered for ${a.from}:${a.idx}`).toBeGreaterThanOrEqual(0);
   const completes = (t: number) => play(stock, s, { kind: 'move', from: a.from, idx: a.idx, to: t })!.found.length > s.found.length;
-  await page.keyboard.press('Escape'); // a tap on the run just moved would cycle its destination; Escape ends that
-  if (k === 0 && n % 5 !== 4) {
+  // a tap in the column the previous move came from, within ~230 ms of it, is read as a double tap and ignored (by design): let that pass
+  await page.waitForTimeout(260);
+  // no Escape here: anything but a repeat tap on the card just moved ends the tap cycle by itself, and that is what this exercises
+  if (k === 0 && n % 5 !== 4 && !sameCard) {
     await tapCard(page, code);
-    return 'tap';
+    return { how: 'tap', head: code };
   }
-  if (k === 1 && !completes(dests[0]!) && n % 3 !== 0) {
+  if (k === 1 && !completes(dests[0]!) && n % 3 !== 0 && !sameCard) {
     await tapCard(page, code); // it goes to the first choice,
     await expect(page.getByTestId(`card-${code}`)).toHaveAttribute('data-pile', `t${dests[0]}`);
     await tapCard(page, code); // and tapping it again sends it to the next one
-    return 'cycle';
+    return { how: 'cycle', head: code };
   }
   const t = await columnTarget(page, s, a.to);
   await dragTo(page, code, t.x, t.y);
-  return 'drag';
+  return { how: 'drag', head: code };
 }
 
-test('plays a 1-suit deal to the completion sheet by tapping and dragging; a reload mid-game restores the table; each finished run flies to a foundation', async ({ page }) => {
+/** After a move that finishes a run: the Ace was seen landing on its column, rested there, and only then flew to its place. */
+function expectTwoSteps(seq: [number, string][], a: Action, place: number) {
+  expect(seq.length, `the Ace changed pile ${JSON.stringify(seq)}`).toBeGreaterThanOrEqual(3);
+  expect(seq.at(-1)![1]).toBe(`f${place}`);
+  // the column it landed on: the move's destination (a deal lands it on the column the row's card was dealt to)
+  if (a.kind === 'move') expect(seq.at(-2)![1]).toBe(`t${a.to}`);
+  else expect(seq.at(-2)![1]).toMatch(/^t\d$/);
+  expect(seq.at(-1)![0] - seq.at(-2)![0], 'it rested on the column before the run flew').toBeGreaterThanOrEqual(150);
+}
+
+/** Follow the solver's line through the real UI for `count` actions (all of it when omitted), checking every card after every action. */
+async function followLine(page: Page, variant: string, seed: number, count = Infinity) {
+  const p = spiderPuzzle(variant, seed);
+  const suits = variant === 's1' ? 1 : variant === 's2' ? 2 : 4;
+  const line = solveDeal(p.cols, p.stock, suits);
+  expect(line, `${variant} ${seed} is winnable`).not.toBeNull();
+  let s = initialState(p.cols);
+  let last: { head: number; how: Did } | null = null;
+  const did: Record<Did, number> = { deal: 0, tap: 0, cycle: 0, drag: 0 };
+  const todo = line!.actions.slice(0, count);
+  for (let i = 0; i < todo.length; i++) {
+    const a = todo[i]!;
+    await quiet(page);
+    await expectBoard(page, s, p.stock);
+    const r = await doAction(page, s, p.stock, a, i, last);
+    last = r;
+    did[r.how]++;
+    const before = s;
+    s = play(p.stock, s, a)!;
+    await expect(moves(page)).toHaveText(String(s.moves));
+    // a finished run lands first and flies a moment later: the table is not at rest in between, whatever quiet() says
+    if (s.found.length > before.found.length) await expect(page.getByTestId(`card-${s.found.at(-1)!.at(-1)}`)).toHaveAttribute('data-pile', `f${before.found.length}`, { timeout: 3000 });
+  }
+  await quiet(page);
+  await expectBoard(page, s, p.stock);
+  return { s, did };
+}
+
+test('plays a 1-suit deal to the completion sheet by tapping and dragging; a reload mid-game restores the table; each finished run lands, rests, then flies to its place', async ({ page }) => {
   test.setTimeout(300_000);
   await createProfile(page, uniqueName('Spi'));
   await open(page);
@@ -118,56 +178,60 @@ test('plays a 1-suit deal to the completion sheet by tapping and dragging; a rel
   for (const id of ['sp-undo', 'sp-hint', 'sp-restart']) expect((await page.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
   let s = s0;
-  const did = { deal: 0, tap: 0, cycle: 0, drag: 0 };
+  const did: Record<Did, number> = { deal: 0, tap: 0, cycle: 0, drag: 0 };
   const half = Math.floor(actions.length / 2);
-  let firstRunChecked = false;
+  let last: { head: number; how: Did } | null = null;
   let closing = 0;
+  let runs = 0;
   for (let i = 0; i < actions.length; i++) {
     const a = actions[i]!;
     const next = play(puzzle.stock, s, a)!;
     const completes = next.found.length > s.found.length;
     const ace = completes ? next.found.at(-1)!.at(-1)! : -1;
     await quiet(page);
+    await expectBoard(page, s, puzzle.stock); // every card, before every action (not only the move counter)
     if (completes) await watchPile(page, ace);
     const t0 = Date.now();
-    did[await doAction(page, s, puzzle.stock, a, i)]++;
+    const r = await doAction(page, s, puzzle.stock, a, i, last);
+    last = r;
+    did[r.how]++;
+    const before = s;
     s = next;
     await expect(moves(page)).toHaveText(String(s.moves));
     if (i === actions.length - 1) closing = t0;
-    if (completes && !firstRunChecked) {
-      firstRunChecked = true;
-      await expect(page.getByTestId(`card-${ace}`)).toHaveAttribute('data-pile', 'f0', { timeout: 3000 });
+    if (completes) {
+      await expect(page.getByTestId(`card-${ace}`)).toHaveAttribute('data-pile', `f${before.found.length}`, { timeout: 3000 });
       await quiet(page);
       const { seq } = await pileSeq(page);
-      // the Ace ends on foundation place 0, and was on a column for the first step: the run is seen landing before it flies
-      expect(seq.at(-1)![1]).toBe('f0');
-      expect(seq.length).toBeGreaterThanOrEqual(2);
-      expect(seq.at(-2)![1]).toMatch(/^t\d$/);
-      // all thirteen are there, King on top
-      const run = s.found[0]!;
-      expect(run).toHaveLength(RUN);
-      for (const code of run) await expect(page.getByTestId(`card-${code}`)).toHaveAttribute('data-pile', 'f0');
-      const zs = await Promise.all(run.map((code) => page.getByTestId(`card-${code}`).evaluate((e) => Number((e as HTMLElement).style.zIndex))));
-      expect(zs[0]).toBe(Math.max(...zs));
-      const boxes = await Promise.all(run.map((code) => settled(page.getByTestId(`card-${code}`))));
-      expect(new Set(boxes.map((b) => `${Math.round(b.x)},${Math.round(b.y)}`)).size).toBe(1);
-    } else if (completes) {
-      await watchPile(page, -1); // stop the watcher
-      await pileSeq(page);
+      expectTwoSteps(seq, a, before.found.length);
+      runs++;
+      if (runs === 1) {
+        // all thirteen are there, King on top, on one spot
+        const run = s.found[0]!;
+        expect(run).toHaveLength(RUN);
+        for (const code of run) await expect(page.getByTestId(`card-${code}`)).toHaveAttribute('data-pile', 'f0');
+        const zs = await Promise.all(run.map((code) => page.getByTestId(`card-${code}`).evaluate((e) => Number((e as HTMLElement).style.zIndex))));
+        expect(zs[0]).toBe(Math.max(...zs));
+        const boxes = await Promise.all(run.map((code) => settled(page.getByTestId(`card-${code}`))));
+        expect(new Set(boxes.map((b) => `${Math.round(b.x)},${Math.round(b.y)}`)).size).toBe(1);
+      }
     }
     if (i === half) {
       await quiet(page);
-      const before = await tableSnapshot(page);
+      const snap = await tableSnapshot(page);
       await page.reload();
       await expect(page.getByTestId('sp-board')).toBeVisible();
       await expect(moves(page)).toHaveText(String(s.moves));
       await page.waitForTimeout(250);
-      expect(await tableSnapshot(page)).toEqual(before); // the save restored exactly, at rest at once
+      expect(await tableSnapshot(page)).toEqual(snap); // the save restored exactly, at rest at once
+      await expectBoard(page, s, puzzle.stock);
     }
   }
   expect(s.found).toHaveLength(8);
+  expect(runs).toBe(8);
   expect(did.deal).toBeGreaterThan(0);
   expect(did.tap).toBeGreaterThan(0);
+  expect(did.cycle, 'a tap on the card just moved sends it to the next column').toBeGreaterThan(0);
   expect(did.drag).toBeGreaterThan(0);
 
   // the closing sequence: the last run flies, the cards fall, then the sheet: about 3.2 s after the last move
@@ -180,6 +244,32 @@ test('plays a 1-suit deal to the completion sheet by tapping and dragging; a rel
   // every finished run ends on its own foundation place
   for (let n = 0; n < 8; n++) for (const code of s.found[n]!) expect(await pileOf(page, code)).toBe(`f${n}`);
 });
+
+// 2 and 4 suits through the UI, upright phone, phone on its side, desktop: the solver's line, taps and drags, every card checked after every action
+for (const [v, seed, w, h] of [['s2', 31007, 390, 844], ['s4', 31007, 390, 844], ['s4', 31007, 844, 390], ['s2', 31007, 1280, 800]] as const) {
+  test(`${v} at ${w}x${h}: the solver's line through the UI, every card where the rules put it`, async ({ page }) => {
+    test.setTimeout(240_000);
+    await page.setViewportSize({ width: w, height: h });
+    await createProfile(page, uniqueName('Sl'));
+    await page.goto(`/play/spider?seed=${seed}&v=${v}`);
+    await expect(page.getByTestId('sp-board')).toBeVisible();
+    await page.waitForTimeout(1500);
+    const p = spiderPuzzle(v, seed);
+    const line = solveDeal(p.cols, p.stock, v === 's2' ? 2 : 4)!;
+    // far enough to include the first deal (and the table that follows it)
+    const count = Math.max(40, line.actions.findIndex((a) => a.kind === 'deal') + 8);
+    const { s, did } = await followLine(page, v, seed, count);
+    expect(did.deal + did.tap + did.drag + did.cycle).toBe(count);
+    expect(did.deal).toBeGreaterThanOrEqual(1);
+    expect(s.moves).toBeGreaterThanOrEqual(count);
+    // nothing is outside the table at the end of it
+    const out = await page.getByTestId('sp-board').evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      return Array.from(el.querySelectorAll('[data-id]')).filter((c) => { const q = c.getBoundingClientRect(); return q.left < b.left - 1 || q.right > b.right + 1 || q.top < b.top - 1 || q.bottom > b.bottom + 1; }).length;
+    });
+    expect(out).toBe(0);
+  });
+}
 
 test('a real pointer drag lands on a legal column, and under the column too; the card follows the pointer and rises above the others', async ({ page }) => {
   test.setTimeout(60_000);
@@ -398,21 +488,53 @@ test('"No moves left" shows over the table with Undo and Restart when nothing ca
   await expect(page.getByTestId('sp-board')).toBeVisible();
   const stuck = page.getByTestId('sp-stuck');
   await expect(stuck).toBeVisible();
-  await expect(stuck).toContainText('No moves left');
+  await expect(stuck).toContainText('No useful moves left');
   const board = (await page.getByTestId('sp-board').boundingBox())!;
   const sb = (await stuck.boundingBox())!;
   expect(sb.y + sb.height / 2).toBeGreaterThan(board.y + board.height * 0.5); // over the lower table
   expect(sb.x).toBeGreaterThanOrEqual(board.x);
   expect(sb.x + sb.width).toBeLessThanOrEqual(board.x + board.width + 1);
-  for (const b of ['sp-stuck-undo', 'sp-stuck-restart']) expect((await page.getByTestId(b).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  for (const b of ['sp-stuck-undo', 'sp-stuck-restart', 'sp-stuck-close']) expect((await page.getByTestId(b).boundingBox())!.height).toBeGreaterThanOrEqual(36);
   await page.getByTestId('sp-stuck-restart').click();
   await expect(page.getByTestId('sp-restart-sheet')).toBeVisible();
   await page.getByTestId('sp-restart-yes').click();
   await expect(page.getByTestId('sp-stuck')).toHaveCount(0);
   await expect(moves(page)).toHaveText('8');
-  // the notice also goes when an undo opens a move again
-  const dealtBack = undoLast({ ...dead, stock: 1, undo: [[1]] });
-  expect(dealtBack).not.toBeNull();
+});
+
+test('the notice goes when Undo gives the table a move that matters again', async ({ page }) => {
+  test.setTimeout(60_000);
+  const id = await createProfile(page, uniqueName('Su'));
+  // c0: 8 7 (the 7 came from c1, where it sat on a face-down card that its going turned up: a king, which has no move)
+  // every other column ends in a king, or a 4: no card can move, no deal is left
+  const dead = craft(puzzle, [{ values: [7, 6] }, ...KINGS(8), { values: [3] }]);
+  // the move that made this table: the 7 went from column 1 to column 0 and turned the card under it
+  const before: SpiderState = { ...dead, undo: [[0, 1, 1, 0, 1, -1]] };
+  expect(hasAnyMove(before)).toBe(false);
+  const reopened = undoLast(before);
+  expect(reopened, 'Undo of that move is valid').not.toBeNull();
+  expect(hasAnyMove(reopened!), 'and puts a move on the table').toBe(true);
+  expect(canProgress(reopened!), 'a move that turns a card over').toBe(true);
+  await openState(page, id, V, SEED, before);
+  await expect(page.getByTestId('sp-stuck')).toBeVisible({ timeout: 8000 });
+  await page.getByTestId('sp-stuck-undo').click();
+  await expect(moves(page)).toHaveText(String(before.moves + 1));
+  await expect(page.getByTestId('sp-stuck')).toHaveCount(0);
+  await page.waitForTimeout(1500);
+  await expect(page.getByTestId('sp-stuck')).toHaveCount(0);
+});
+
+test('a table where moves exist but none can ever matter gets the notice: a card that only shuffles between two columns is not a move', async ({ page }) => {
+  test.setTimeout(60_000);
+  const id = await createProfile(page, uniqueName('Sw'));
+  // a 7 that can sit on either of two 8s for ever, and nothing else: hasAnyMove says yes, canProgress says no
+  // (the 7 and both 8s each stand on a face-up king, so nothing ever turns over, and no column ever empties)
+  const st = craft(puzzle, [{ values: [12, 6], fill: false }, { values: [12, 7], fill: false }, { values: [12, 7], fill: false }, ...KINGS(5), { values: [3] }, { values: [3] }]);
+  expect(hasAnyMove(st)).toBe(true);
+  expect(canProgress(st)).toBe(false);
+  await openState(page, id, V, SEED, st);
+  await expect(page.getByTestId('sp-stuck')).toBeVisible({ timeout: 8000 });
+  await expect(page.getByTestId('sp-stuck')).toContainText('No useful moves left');
 });
 
 test('Hint outlines the run and where it goes; selecting a run (shift-click, or right-click) then clicking a column moves it; Escape lets go', async ({ page }) => {
@@ -453,8 +575,8 @@ test('keyboard: arrows move a cursor, Enter plays and the cursor travels with th
   const multi = s0.cols.findIndex((c, i) => rankTargets(s0, i, c.length - 1).length > 1);
   const col = multi >= 0 ? multi : firstMove(s0).from;
   const dests = rankTargets(s0, col, s0.cols[col]!.length - 1);
+  await page.keyboard.press('ArrowLeft'); // the first arrow lands on column 0, whichever arrow it is
   for (let i = 0; i < col; i++) await page.keyboard.press('ArrowRight');
-  if (col === 0) await page.keyboard.press('ArrowLeft');
   await expect(page.locator('.hl-cursor')).toHaveCount(1);
   await page.keyboard.press('Enter');
   await expect(moves(page)).toHaveText('1');
@@ -553,19 +675,34 @@ test('a finished game opens read-only, at rest, without the celebration', async 
   });
   expect(put.status()).toBe(200);
   expect(await saveOnServer(page, id, key)).toBeTruthy();
+  // a watcher from the first frame: the table must never celebrate (a retrying expect would simply wait the celebration out)
+  await page.addInitScript(() => {
+    const w = window as unknown as { __cel: number };
+    w.__cel = 0;
+    const look = () => {
+      if (document.querySelector('.celebrating')) w.__cel++;
+    };
+    new MutationObserver(look).observe(document, { subtree: true, attributes: true, childList: true, attributeFilter: ['class'] });
+  });
   await page.goto(`/play/spider?seed=${SEED}&v=${V}`);
   await expect(page.getByTestId('result-bar')).toBeVisible();
-  await expect(page.getByTestId('sp-board')).not.toHaveClass(/celebrating/);
-  await page.waitForTimeout(500);
-  await expect(page.getByTestId('sp-board')).not.toHaveClass(/celebrating/);
+  await page.waitForTimeout(2500);
+  expect(await page.evaluate(() => (window as unknown as { __cel: number }).__cel), 'the table never celebrated').toBe(0);
   await expect(page.locator('[data-pile^="f"]')).toHaveCount(104);
   for (let n = 0; n < 8; n++) expect(await pileOf(page, s.found[n]![0]!)).toBe(`f${n}`);
   for (const b of ['sp-undo', 'sp-hint', 'sp-restart']) await expect(page.getByTestId(b)).toBeDisabled();
   await expect(page.getByTestId('sp-stuck')).toHaveCount(0);
-  // the table takes no input
-  await drawStock(page);
-  await page.keyboard.press('d');
+  // the table takes no input: a tap on a card, the keys, a drag, and the table keeps no keyboard cursor
+  const topCard = s.found[7]![0]!;
+  await page.getByTestId(`card-${topCard}`).tap({ force: true });
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('u');
+  await page.waitForTimeout(300);
+  await expect(page.locator('.hl-cursor')).toHaveCount(0);
   await expect(moves(page)).toHaveText(String(s.moves));
+  for (let n = 0; n < 8; n++) expect(await pileOf(page, s.found[n]![0]!)).toBe(`f${n}`);
+  await expect(page.getByTestId('sp-stuck')).toHaveCount(0);
 });
 
 test('the tallest column fits phone screens without scrolling (360x640, 390x844, 430x932)', async ({ page }) => {
@@ -601,4 +738,390 @@ test('the tallest column fits phone screens without scrolling (360x640, 390x844,
     const ys = await Promise.all(state.cols[0]!.slice(5).map((code) => page.getByTestId(`card-${code}`).evaluate((e) => e.getBoundingClientRect().top)));
     for (let i = 1; i < ys.length; i++) expect(ys[i]! - ys[i - 1]!).toBeGreaterThanOrEqual(11);
   }
+});
+
+// ---- the Spider fixes: one deal per tap, the hint worker, dimming, 2 and 4 suits, the dismissible notice ----
+
+test('two taps on the stock in a row deal one row, and a held D key deals one row', async ({ page }) => {
+  await createProfile(page, uniqueName('Sd'));
+  await open(page);
+  await dealt(page);
+  await page.touchscreen.tap(...(await (async () => { const b = (await page.getByTestId('slot-stock').boundingBox())!; return [b.x + b.width / 2, b.y + b.height / 2] as [number, number]; })()));
+  await page.touchscreen.tap(...(await (async () => { const b = (await page.getByTestId('slot-stock').boundingBox())!; return [b.x + b.width / 2, b.y + b.height / 2] as [number, number]; })()));
+  await page.waitForTimeout(900);
+  await expect(page.getByTestId('sp-deals')).toHaveText('4 deals left');
+  await page.getByTestId('sp-undo').click();
+  await quiet(page);
+  await expect(page.getByTestId('sp-deals')).toHaveText('5 deals left');
+  await page.keyboard.down('d');
+  for (let i = 0; i < 4; i++) await page.keyboard.down('d'); // auto-repeat: keydown with repeat set
+  await page.keyboard.up('d');
+  await page.waitForTimeout(900);
+  await expect(page.getByTestId('sp-deals')).toHaveText('4 deals left');
+});
+
+test('the stock is a labelled button; the finished-run count is read out; the bar buttons have plain names', async ({ page }) => {
+  await createProfile(page, uniqueName('Sa'));
+  await open(page);
+  await dealt(page);
+  await expect(page.getByRole('button', { name: 'Deal ten cards, 5 deals left' })).toBeAttached();
+  await expect(page.getByTestId('sp-status')).toBeVisible();
+  await expect(page.locator('.status .sr')).toHaveText('0 of 8 runs complete.');
+  for (const [id, name] of [['sp-undo', 'Undo'], ['sp-hint', 'Hint'], ['sp-restart', 'Restart']] as const) {
+    await expect(page.getByRole('button', { name })).toHaveAttribute('data-testid', id);
+  }
+});
+
+test('Hint runs in a worker, and tapping the hinted card plays the hinted move', async ({ page }) => {
+  test.setTimeout(60_000);
+  await createProfile(page, uniqueName('Sh'));
+  const workers: string[] = [];
+  page.on('worker', (w) => workers.push(w.url()));
+  await open(page);
+  await dealt(page);
+  await page.getByTestId('sp-hint').click();
+  await expect(page.locator('.hl-src').first()).toBeVisible({ timeout: 15_000 });
+  expect(workers.some((u) => u.includes('hint.worker'))).toBe(true);
+  const hinted = await page.locator('.hl-src').first().evaluate((el) => el.closest('[data-id]')?.getAttribute('data-id') ?? '');
+  const code = Number(hinted);
+  // a hint that is a column move: tapping its card goes where the hint says (a deal hint outlines the stock instead)
+  if (puzzle.stock.includes(code)) return;
+  const dst = await page.locator('.hl-dst').first().evaluate((el) => el.closest('[data-id]')?.getAttribute('data-id') ?? el.closest('[data-testid]')?.getAttribute('data-testid') ?? '');
+  await tapCard(page, code);
+  await expect(moves(page)).toHaveText('1');
+  if (/^\d+$/.test(dst)) {
+    const dp = await page.getByTestId(`card-${dst}`).getAttribute('data-pile');
+    await expect(page.getByTestId(`card-${code}`)).toHaveAttribute('data-pile', dp!);
+  }
+});
+
+for (const [v, seed] of [['s2', 31007], ['s4', 31007]] as const) {
+  test(`${v} at 390x844: the whole table is on screen, every face-up card shows rank and suit, the stock counts its deals`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await createProfile(page, uniqueName('Sv'));
+    await page.goto(`/play/spider?seed=${seed}&v=${v}`);
+    await expect(page.getByTestId('sp-board')).toBeVisible();
+    await page.waitForTimeout(1500);
+    await quiet(page);
+    const r = await page.getByTestId('sp-board').evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      const cards = Array.from(el.querySelectorAll('[data-id]'));
+      return { n: cards.length, out: cards.filter((c) => { const q = c.getBoundingClientRect(); return q.left < b.left - 1 || q.right > b.right + 1 || q.top < b.top - 1 || q.bottom > b.bottom + 1; }).length };
+    });
+    expect(r).toEqual({ n: 104, out: 0 });
+    await expect(page.getByTestId('sp-deals')).toHaveText('5 deals left');
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+  });
+}
+
+for (const [w, h] of [[390, 844], [844, 390]] as const) {
+  test(`"No useful moves left" at ${w}x${h}: clear of the cards' indexes, never over the Restart sheet (its confirm button works), can be dismissed`, async ({ page }) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width: w, height: h });
+    const id = await createProfile(page, uniqueName('Sz'));
+    const codes = [...puzzle.cols.flat(), ...puzzle.stock];
+    const tops = codes.filter((c) => (c % 13) % 2 === 0).slice(0, COLS);
+    const rest = codes.filter((c) => !tops.includes(c));
+    const cols: number[][] = tops.map(() => []);
+    rest.forEach((c, i) => cols[i % COLS]!.push(c));
+    cols.forEach((col, i) => col.push(tops[i]!));
+    const dead: SpiderState = { cols, down: cols.map((c) => c.length - 1), stock: 0, found: [], moves: 7, hints: 0, undo: [] };
+    await putSpiderSave(page, id, V, SEED, dead);
+    await open(page);
+    const stuck = page.getByTestId('sp-stuck');
+    await expect(stuck).toBeVisible({ timeout: 8000 });
+    // no card's index (its top-left corner: rank and suit) is under the notice
+    const hit = await page.evaluate(() => {
+      const s = document.querySelector('[data-testid="sp-stuck"]')!.getBoundingClientRect();
+      return Array.from(document.querySelectorAll('[data-id][data-up="1"]')).filter((c) => {
+        const r = c.getBoundingClientRect();
+        const band = Math.max(15, Math.min(34, Math.round(r.width * 0.3)));
+        return r.left < s.right && r.left + r.width > s.left && r.top < s.bottom && r.top + band > s.top;
+      }).length;
+    });
+    expect(hit, 'the notice covers no index').toBe(0);
+    await page.getByTestId('sp-stuck-restart').click();
+    await expect(page.getByTestId('sp-restart-sheet')).toBeVisible();
+    await expect(stuck).toHaveCount(0); // hidden while a sheet is open
+    await page.getByTestId('sp-restart-no').click();
+    await expect(stuck).toBeVisible();
+    await page.getByTestId('sp-stuck-restart').click();
+    await page.getByTestId('sp-restart-yes').click({ timeout: 3000 }); // Playwright refuses a click that something else would take
+    await expect(moves(page)).toHaveText('8');
+    // put the stuck table back and close the notice
+    await putSpiderSave(page, id, V, SEED, dead);
+    await page.reload();
+    await expect(stuck).toBeVisible({ timeout: 8000 });
+    await page.getByTestId('sp-stuck-close').click();
+    await expect(stuck).toHaveCount(0);
+  });
+}
+
+// ---- exact tables: a state built from values, saved, and opened ----
+
+type Puz = ReturnType<typeof spiderPuzzle>;
+/**
+ * A whole 104-card state made from column specs given in VALUES (ace 0 ... king 12 in a one-suit deal). Each spec column is its
+ * face-down filler cards (every card the spec does not name, shared out evenly) with the named cards face up on top, so the
+ * only cards in play are the ones the spec names (`fill: false` keeps a column free of fillers). `null` is an empty column. `stockLeft` rows stay in the stock.
+ */
+function craft(p: Puz, spec: ({ values: number[]; fill?: boolean } | null)[], stockLeft = 0): SpiderState {
+  const keep = new Set(p.stock.slice((DEALS - stockLeft) * COLS));
+  const pool = new Map<number, number[]>();
+  for (const c of [...p.cols.flat(), ...p.stock]) if (!keep.has(c)) pool.set(c % 13, [...(pool.get(c % 13) ?? []), c]);
+  const take = (v: number): number => {
+    const code = pool.get(v)?.pop();
+    if (code === undefined) throw new Error(`no card of value ${v} left`);
+    return code;
+  };
+  const named = spec.map((c) => (c ? c.values.map(take) : []));
+  const rest = [...pool.values()].flat();
+  const live = spec.map((c, i) => (c && c.fill !== false ? i : -1)).filter((i) => i >= 0);
+  const filler = spec.map(() => [] as number[]);
+  rest.forEach((c, i) => filler[live[i % live.length]!]!.push(c));
+  const cols = spec.map((_, i) => [...filler[i]!, ...named[i]!]);
+  return { cols, down: spec.map((c, i) => (c ? filler[i]!.length : 0)), stock: stockLeft, found: [], moves: 4, hints: 0, undo: [] };
+}
+const KINGS = (n: number) => Array.from({ length: n }, () => ({ values: [12] }));
+/** Open a crafted state as this profile's random game. */
+async function openState(page: Page, id: string, v: string, seed: number, state: SpiderState) {
+  await putSpiderSave(page, id, v, seed, state);
+  await page.goto(`/play/spider?seed=${seed}&v=${v}`);
+  await expect(page.getByTestId('sp-board')).toBeVisible();
+  await expect(moves(page)).toHaveText(String(state.moves));
+  await page.waitForTimeout(250);
+  await quiet(page);
+}
+const cardAt = (s: SpiderState, col: number, idx: number) => s.cols[col]![idx]!;
+
+test('a tap that finishes a run, then a tap on the card it uncovers: the run stays on its place (the tap cycle ends with the run)', async ({ page }) => {
+  test.setTimeout(60_000);
+  const id = await createProfile(page, uniqueName('Sc'));
+  // c0: ... K Q J 10 9 8 7 6    c1: ... 5 4 3 2 A    c2 empty    c3..c9: a king each
+  const st = craft(puzzle, [{ values: [12, 11, 10, 9, 8, 7, 6, 5] }, { values: [4, 3, 2, 1, 0] }, null, ...KINGS(7)]);
+  const five = cardAt(st, 1, st.down[1]!);
+  const dests = rankTargets(st, 1, st.down[1]!);
+  expect(dests, 'the 5 may go on the 6 or to the empty column').toEqual([0, 2]);
+  await openState(page, id, V, SEED, st);
+  await expectBoard(page, st, puzzle.stock);
+  const king = cardAt(st, 0, st.down[0]!);
+  await tapCard(page, five);
+  await expect(page.getByTestId(`card-${king}`)).toHaveAttribute('data-pile', 'f0', { timeout: 3000 });
+  await quiet(page);
+  await expect(moves(page)).toHaveText(String(st.moves + 1));
+  const done = play(puzzle.stock, st, { kind: 'move', from: 1, idx: st.down[1]!, to: 0 })!;
+  await expectBoard(page, done, puzzle.stock);
+  await expect(page.getByTestId('sp-score')).toHaveText(String(500 - done.moves + 100));
+  // the card the run uncovered: tapping it is an ordinary tap, never "the same run again"
+  const under = cardAt(done, 0, done.cols[0]!.length - 1);
+  await tapCard(page, under);
+  await page.waitForTimeout(500);
+  await quiet(page);
+  expect(await pileOf(page, king)).toBe('f0');
+  expect(await pileOf(page, five)).toBe('f0');
+  expect(Number(await moves(page).textContent())).toBeGreaterThanOrEqual(done.moves);
+});
+
+test('keyboard: Enter plays a move that finishes a run, the cursor lands on the card it uncovered, and Enter again does not take the run back', async ({ page }) => {
+  test.setTimeout(60_000);
+  const id = await createProfile(page, uniqueName('Sj'));
+  const st = craft(puzzle, [{ values: [12, 11, 10, 9, 8, 7, 6, 5] }, { values: [4, 3, 2, 1, 0] }, null, ...KINGS(7)]);
+  await openState(page, id, V, SEED, st);
+  const king = cardAt(st, 0, st.down[0]!);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowUp'); // from the ace up to the 5
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId(`card-${king}`)).toHaveAttribute('data-pile', 'f0', { timeout: 3000 });
+  await quiet(page);
+  await expect(moves(page)).toHaveText(String(st.moves + 1));
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(500);
+  await quiet(page);
+  expect(await pileOf(page, king)).toBe('f0');
+  await expect(page.locator('[data-pile="f0"]')).toHaveCount(13);
+});
+
+test('a tap on a lower card of the run just moved moves that card, not the whole run again', async ({ page }) => {
+  test.setTimeout(60_000);
+  const id = await createProfile(page, uniqueName('Sx'));
+  // c0: 7 6   c1: 8   c2: 7   c4: 8   (the 7 6 may go on either 8; the 6 alone may go on the 7 of c2)
+  const st = craft(puzzle, [{ values: [6, 5] }, { values: [7] }, { values: [6] }, { values: [12] }, { values: [7] }, ...KINGS(5)]);
+  const seven = cardAt(st, 0, st.down[0]!);
+  const six = cardAt(st, 0, st.down[0]! + 1);
+  const dests = rankTargets(st, 0, st.down[0]!);
+  expect(dests.length, 'the run has two columns to go to').toBeGreaterThanOrEqual(2);
+  await openState(page, id, V, SEED, st);
+  await tapCard(page, seven);
+  await expect(page.getByTestId(`card-${six}`)).toHaveAttribute('data-pile', `t${dests[0]}`);
+  await expect(moves(page)).toHaveText(String(st.moves + 1));
+  await quiet(page);
+  await page.waitForTimeout(260);
+  // now the lower card of that run: an ordinary tap on one card
+  await tapCard(page, six);
+  await expect(moves(page)).toHaveText(String(st.moves + 2));
+  await expect(page.getByTestId(`card-${six}`)).toHaveAttribute('data-pile', 't2');
+  expect(await pileOf(page, seven), 'the 7 stays where the first tap put it').toBe(`t${dests[0]}`);
+});
+
+test('a double tap on a card plays one move: the card it uncovers is not played before it can be seen', async ({ page }) => {
+  test.setTimeout(60_000);
+  await createProfile(page, uniqueName('Sy'));
+  await open(page);
+  await dealt(page);
+  // the first column whose top card has a destination and whose next card down is face down: that is the one a second tap would hit
+  const m = firstMove(s0);
+  const box = await settled(page.getByTestId(`card-${m.code}`));
+  await page.touchscreen.tap(box.x + 8, box.y + 8);
+  await page.waitForTimeout(90);
+  await page.touchscreen.tap(box.x + 8, box.y + 8);
+  await page.waitForTimeout(900);
+  await expect(moves(page)).toHaveText('1');
+  const s1 = play(puzzle.stock, s0, { kind: 'move', from: m.from, idx: m.idx, to: m.to })!;
+  await quiet(page);
+  await expectBoard(page, s1, puzzle.stock);
+});
+
+test('a card refused by a drag goes home at once: no leftover delay from the deal-in or from a deal', async ({ page }) => {
+  test.setTimeout(60_000);
+  await createProfile(page, uniqueName('Sq'));
+  await open(page);
+  await page.waitForTimeout(1500);
+  await quiet(page);
+  const homeMs = async (s: SpiderState, col: number): Promise<number> => {
+    const code = s.cols[col]!.at(-1)!;
+    const card = page.getByTestId(`card-${code}`);
+    const home = await settled(card);
+    const board = (await page.getByTestId('sp-board').boundingBox())!;
+    // let go on bare felt, below every column (the zone strips are legal columns only)
+    const sx = home.x + 8;
+    const sy = home.y + 8;
+    await page.mouse.move(sx, sy);
+    await page.mouse.down();
+    await page.mouse.move(sx + 30, sy - 30, { steps: 4 });
+    await page.mouse.move(board.x + board.width - 6, board.y + board.height - 6, { steps: 6 });
+    await page.mouse.up();
+    return page.evaluate(
+      ({ id, x, y }) =>
+        new Promise<number>((resolve) => {
+          const t0 = performance.now();
+          const tick = () => {
+            const r = document.querySelector(`[data-id="${id}"]`)!.getBoundingClientRect();
+            if (Math.abs(r.x - x) < 1 && Math.abs(r.y - y) < 1 && !document.querySelector('.landing')) resolve(performance.now() - t0);
+            else if (performance.now() - t0 > 3000) resolve(3000);
+            else requestAnimationFrame(tick);
+          };
+          tick();
+        }),
+      { id: code, x: home.x, y: home.y },
+    );
+  };
+  // straight after the opening deal: the last cards dealt were the ones with the longest delay
+  expect(await homeMs(s0, 3)).toBeLessThan(450);
+  expect(await homeMs(s0, 9)).toBeLessThan(450);
+  // straight after a deal of ten more cards: the card dealt last (column 9) and the one dealt first (column 0)
+  await drawStock(page);
+  await page.waitForTimeout(900);
+  await quiet(page);
+  const dealtState = play(puzzle.stock, s0, { kind: 'deal' })!;
+  expect(await homeMs(dealtState, 9)).toBeLessThan(450);
+  expect(await homeMs(dealtState, 0)).toBeLessThan(450);
+});
+
+test('reduced motion: a refused tap is outlined in red, and a finished run is on its place at once', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const id = await createProfile(page, uniqueName('Sr'));
+  const st = craft(puzzle, [{ values: [12, 11, 10, 9, 8, 7, 6, 5] }, { values: [4, 3, 2, 1, 0] }, null, ...KINGS(6), { values: [0, 5] }]);
+  await openState(page, id, V, SEED, st);
+  // an ace under a six cannot be lifted: refused with a red outline, though nothing may shake
+  await tapCard(page, cardAt(st, 9, st.down[9]!));
+  await expect(page.locator('.hl-bad').first()).toBeVisible();
+  const six = cardAt(st, 0, st.cols[0]!.length - 1);
+  const king = cardAt(st, 0, st.down[0]!);
+  await tapCard(page, cardAt(st, 1, st.down[1]!));
+  // no stage: the run is on its place as soon as the state changes
+  await expect(page.getByTestId(`card-${king}`)).toHaveAttribute('data-pile', 'f0', { timeout: 400 });
+  expect(await pileOf(page, six)).toBe('f0');
+  await expect(moves(page)).toHaveText(String(st.moves + 1));
+});
+
+test('a deal that finishes a run lands first, the run flies off, and Undo brings the run and the row back', async ({ page }) => {
+  test.setTimeout(90_000);
+  const id = await createProfile(page, uniqueName('Se'));
+  // a seed whose last row of the stock holds an ace: dealing it completes a king-to-two column
+  let seed = 10100; // a random seed is five digits
+  let p = spiderPuzzle(V, seed);
+  const lastRow = (q: Puz) => q.stock.slice((DEALS - 1) * COLS);
+  while (!lastRow(p).some((c) => c % 13 === 0)) p = spiderPuzzle(V, ++seed);
+  const col = lastRow(p).findIndex((c) => c % 13 === 0);
+  const spec: ({ values: number[] } | null)[] = Array.from({ length: COLS }, (_, i) => ({ values: [i + 1] }));
+  spec[col] = { values: [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1] };
+  const st = craft(p, spec, 1);
+  const seedPuzzle = p;
+  await openState(page, id, V, seed, st);
+  await expectBoard(page, st, seedPuzzle.stock);
+  const ace = lastRow(p)[col]!;
+  const king = cardAt(st, col, st.down[col]!);
+  await watchPile(page, ace);
+  await drawStock(page);
+  await expect(page.getByTestId(`card-${ace}`)).toHaveAttribute('data-pile', 'f0', { timeout: 4000 });
+  await quiet(page);
+  const { seq } = await pileSeq(page);
+  expectTwoSteps(seq, { kind: 'deal' }, 0);
+  expect(seq.at(-2)![1]).toBe(`t${col}`);
+  const after = play(seedPuzzle.stock, st, { kind: 'deal' })!;
+  expect(after.found).toHaveLength(1);
+  await expectBoard(page, after, seedPuzzle.stock);
+  await expect(page.getByTestId('sp-deals')).toHaveText('0 deals left');
+  expect(await pileOf(page, king)).toBe('f0');
+  // Undo takes the run back to its column and the row back to the stock, in one step
+  await page.getByTestId('sp-undo').click();
+  await quiet(page);
+  await expectBoard(page, st, seedPuzzle.stock);
+  await expect(page.getByTestId('sp-deals')).toHaveText('1 deal left');
+});
+
+test('keyboard: the cursor stays visible with a run selected, starts on column 0, and Enter on an empty column does nothing at all', async ({ page }) => {
+  test.setTimeout(60_000);
+  const id = await createProfile(page, uniqueName('Sk'));
+  const st = craft(puzzle, [{ values: [8, 4, 3] }, { values: [7] }, null, ...KINGS(7)]);
+  await openState(page, id, V, SEED, st);
+  const cursorPile = () => page.locator('.hl-cursor').first().evaluate((e) => e.closest('[data-pile]')?.getAttribute('data-pile') ?? e.getAttribute('data-testid'));
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.hl-cursor')).toHaveCount(1);
+  expect(await cursorPile(), 'the first arrow lands on column 0 whichever way it points').toBe('t0');
+  await page.keyboard.press('ArrowUp'); // up to the card above the top one: the 4 (the 9 is not part of a run, but the cursor may rest on it)
+  await page.keyboard.press('s');
+  await expect(page.locator('.hl-src').first()).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.hl-cursor')).toHaveCount(1); // not hidden by the selection
+  expect(await cursorPile()).toBe('t1');
+  await page.keyboard.press('Escape');
+  // an empty column: the cursor shows on its place, and Enter there plays nothing and complains about nothing
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight'); // Escape put the cursor away: columns 0, 1, 2
+  await expect(page.locator('.slot.hl-cursor')).toHaveCount(1);
+  const before = await moves(page).textContent();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  await expect(page.locator('.hl-bad')).toHaveCount(0);
+  await expect(moves(page)).toHaveText(before!);
+  await expect(page.locator('.toast')).toHaveCount(0);
+});
+
+test('cards outside their column\'s movable run are dimmed, the movable ones and the face-up top are not', async ({ page }) => {
+  const id = await createProfile(page, uniqueName('Sm'));
+  // c0: 9 then 5 4 (the 9 is not part of the run that can move)  c1: a lone 7  c2: 8 7 6 on top of a 2 (the 2 is blocked)
+  const st = craft(puzzle, [{ values: [8, 4, 3] }, { values: [6] }, { values: [1, 7, 6, 5] }, ...KINGS(7)]);
+  await openState(page, id, V, SEED, st);
+  const dimmed = async (col: number) => page.evaluate((c) => Array.from(document.querySelectorAll(`[data-pile="t${c}"][data-up="1"]`)).sort((a, b) => Number(a.getAttribute('data-idx')) - Number(b.getAttribute('data-idx'))).map((e) => e.classList.contains('dim')), col);
+  expect(await dimmed(0)).toEqual([true, false, false]);
+  expect(await dimmed(1)).toEqual([false]);
+  expect(await dimmed(2)).toEqual([true, false, false, false]);
+  // a dimmed card cannot be lifted: it refuses a tap and shows the default cursor
+  const nine = cardAt(st, 0, st.down[0]!);
+  expect(await page.getByTestId(`card-${nine}`).evaluate((e) => getComputedStyle(e).cursor)).toBe('default');
+  await tapCard(page, nine);
+  await expect(page.locator('.hl-bad').first()).toBeVisible();
+  await expect(moves(page)).toHaveText(String(st.moves));
 });

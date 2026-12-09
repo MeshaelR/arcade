@@ -80,6 +80,8 @@ export const indexBand = (cw: number): number => clampN(Math.round(cw * 0.3), 15
 /** Smallest a face-up step is ever squeezed to (the index is partly cut off below indexBand). */
 export const FU_FLOOR = 10;
 const fuComfort = (cw: number): number => Math.round(indexBand(cw) * 1.3);
+/** The comfortable face-up step of a column: the default, or the game's roomier one. */
+const faceUpComfort = (i: { cw: number; fuComfort?: number }): number => Math.max(fuComfort(i.cw), Math.floor(i.fuComfort ?? 0));
 const fdComfort = (ch: number): number => Math.max(6, Math.round(ch * 0.1));
 const fdLeast = (ch: number): number => Math.max(4, Math.round(ch * 0.05));
 
@@ -95,6 +97,12 @@ export interface FanInput {
   nUp: number;
   /** Distance from the top of the column to the bottom of the table. */
   span: number;
+  /**
+   * Optional: a roomier comfortable face-up step in px (a phone held upright, with half the felt empty, can open the fan up for
+   * bigger tap targets). Ignored when it is not larger than the default round(1.3 * indexBand); the squeeze then runs from this
+   * value down as usual. Klondike does not pass it.
+   */
+  fuComfort?: number;
 }
 
 /**
@@ -109,12 +117,12 @@ export function fanSteps(i: FanInput): { fd: number; fu: number } {
   const r = fanStepsRaw(i);
   // a step that no card has is reported at its comfortable value
   const n = stepCounts(i.nDown, i.nUp);
-  return { fd: n.down === 0 ? fdComfort(i.ch) : r.fd, fu: n.up === 0 ? fuComfort(i.cw) : r.fu };
+  return { fd: n.down === 0 ? fdComfort(i.ch) : r.fd, fu: n.up === 0 ? faceUpComfort(i) : r.fu };
 }
 
 function fanStepsRaw(i: FanInput): { fd: number; fu: number } {
   const band = indexBand(i.cw);
-  const fuC = fuComfort(i.cw);
+  const fuC = faceUpComfort(i);
   const fdC = fdComfort(i.ch);
   const fdMin = fdLeast(i.ch);
   const fdMid = Math.max(fdMin, Math.round((fdC + fdMin) / 2));

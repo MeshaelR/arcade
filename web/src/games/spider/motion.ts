@@ -13,8 +13,7 @@ import type { Action, Board } from '../../../../games/spider/rules';
 /** Milliseconds between the ten cards of a dealt row, and between the cards of a run leaving (Ace first). */
 export const DEAL_STEP = 45;
 export const RUN_STEP = 40;
-/** The same, for the move that wins the game: the whole closing sequence has to fit in about 3.2 s with the celebration. */
-export const DEAL_STEP_WIN = 20;
+/** The run leaving, for the move that wins the game: the whole closing sequence has to fit in about 3.2 s with the celebration. A deal can never win (the stock cards are still off the table), so only a run has a winning pace. */
 export const RUN_STEP_WIN = 16;
 /** Milliseconds between the cards of the opening deal: 54 cards leave the stock in well under a second. */
 export const INTRO_STEP = 11;
@@ -41,14 +40,14 @@ export function interimBoard(prev: Board, a: Action, stockCards: readonly number
 }
 
 /** Milliseconds the first step of a move that completes a run lasts: a deal needs all ten cards to land. */
-export function landMs(a: Action, win: boolean): number {
-  return (a.kind === 'deal' ? (COLS - 1) * (win ? DEAL_STEP_WIN : DEAL_STEP) : 0) + LAND_MS;
+export function landMs(a: Action): number {
+  return (a.kind === 'deal' ? (COLS - 1) * DEAL_STEP : 0) + LAND_MS;
 }
 
 /** The ten cards of a row leave the stock one after another, column 0 first. */
-export function dealDelays(row: readonly number[], win = false): Map<number, number> {
+export function dealDelays(row: readonly number[]): Map<number, number> {
   const m = new Map<number, number>();
-  row.forEach((code, c) => m.set(code, c * (win ? DEAL_STEP_WIN : DEAL_STEP)));
+  row.forEach((code, c) => m.set(code, c * DEAL_STEP));
   return m;
 }
 

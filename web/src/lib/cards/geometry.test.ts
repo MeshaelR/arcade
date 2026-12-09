@@ -154,6 +154,14 @@ describe('fanSteps', () => {
     expect(fanSteps({ ...base, nDown: 0, nUp: 1, span: 140 })).toEqual({ fu: 39, fd: 14 });
   });
 
+  it('fuComfort opens the fan when there is room, is ignored when smaller, and still squeezes to fit', () => {
+    expect(fanSteps({ ...base, fuComfort: 60 }).fu).toBe(60);
+    expect(fanSteps({ ...base, fuComfort: 10 }).fu).toBe(39);
+    const tight = fanSteps({ ...base, fuComfort: 60, span: 140 + 6 * 14 + 12 * 45 });
+    expect(tight.fu).toBeLessThan(60);
+    expect(tight.fu).toBeGreaterThanOrEqual(39);
+  });
+
   it('squeezes the face-down steps first', () => {
     // 6 down + 12 up steps: comfortable needs 6*14 + 12*39 = 552 + 140. One step short of it: only fd shrinks.
     const r = fanSteps({ ...base, span: 140 + 552 - 6 });
