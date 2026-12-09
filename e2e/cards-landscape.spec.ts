@@ -66,6 +66,28 @@ const TABLES: TableCase[] = [
       await expect(page.getByTestId(`card-${code}`)).toHaveAttribute('data-pile', `t${to}`);
     },
   },
+  {
+    // four suits: the strips must still show the suit, and the side column holds the stock
+    id: 'spider-4-suits',
+    board: 'sp-board',
+    faceUp: '[data-pile^="t"][data-up="1"]',
+    minCard: 44,
+    async open(page) {
+      await page.goto('/play/spider?seed=31007&v=s4');
+      await expect(page.getByTestId('sp-board')).toBeVisible();
+      await page.waitForTimeout(1500);
+    },
+    async tap(page) {
+      const s = initialState(spiderPuzzle('s4', 31007).cols);
+      let c = 0;
+      while (c < COLS && !rankTargets(s, c, s.cols[c]!.length - 1).length) c++;
+      const code = s.cols[c]!.at(-1)!;
+      const to = rankTargets(s, c, s.cols[c]!.length - 1)[0]!;
+      await tapCard(page, code);
+      await expect(page.getByTestId('sp-moves')).toHaveText('1');
+      await expect(page.getByTestId(`card-${code}`)).toHaveAttribute('data-pile', `t${to}`);
+    },
+  },
 ];
 
 for (const t of TABLES) {

@@ -1,6 +1,7 @@
 /** Shapes the games hand to <CardTable>. Pure data, no DOM. See CardTable.svelte for the behaviour. */
 
-export type Hl = 'src' | 'dst' | 'cursor';
+/** src: the card Hint points at. dst: where it goes. cursor: the keyboard cursor. bad: a refused move (a red outline, whether or not motion is reduced). */
+export type Hl = 'src' | 'dst' | 'cursor' | 'bad';
 
 export interface CardView {
   /** Stable for the life of the game (a card keeps its id wherever it goes). Integers; the DOM is ordered by id. */
@@ -33,6 +34,11 @@ export interface CardView {
    * eighteen cards does not stack eighteen shadows into one black edge. Not needed for a fanned column.
    */
   covered?: boolean;
+  /**
+   * A subtle dark veil on the face (no change of layout) and the default cursor: the card is face up but cannot be picked up
+   * (Spider: part of a column that is not its movable run). Face-down cards may set it for the cursor alone.
+   */
+  dim?: boolean;
 }
 
 export type SlotKind = 'empty' | 'foundation' | 'stock';

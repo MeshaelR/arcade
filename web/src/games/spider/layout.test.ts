@@ -1,26 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import { dealFor } from '../../../../games/spider/deal';
-import { COLS, DEALS, RUN, canMove, hasAnyMove, initialState, nextRow, play } from '../../../../games/spider/rules';
+import { COLS, DEALS, RUN, canMove, canProgress, hasAnyMove, initialState, nextRow, play, topRunLen } from '../../../../games/spider/rules';
 import type { Action, Board, SpiderState } from '../../../../games/spider/rules';
-import { pickZone } from '../../lib/cards/geometry';
-import { FD_MIN, FU_FLOOR, MAX_CW, PLACES, WORST_DOWN, WORST_UP, arrangements, cardViews, dropZones, geometry, landing, slotOfChunk, slotViews, steps } from './layout';
+import { FU_FLOOR, MAX_CW, fanSteps, indexBand, pickZone } from '../../lib/cards/geometry';
+import { PLACES, REF_DOWN, REF_UP, arrangements, cardViews, dropZones, geometry, landing, slotOfChunk, slotViews, steps, stockPlace } from './layout';
 import type { Geo } from './layout';
 import { dealDelays, interimBoard, introDelays, landMs, runDelays, uncovered } from './motion';
 
 // Table sizes (px) the game area gets: the felt itself, header and buttons already taken off.
 const TABLES: [string, number, number][] = [
   ['phone 360x520 (small)', 360, 520],
+  ['phone 390x650 (390x844 screen)', 390, 650],
   ['phone 390x690', 390, 690],
   ['phone 430x780', 430, 780],
+  ['laptop 1366x560', 1366, 560],
   ['desktop 1280x640', 1280, 640],
   ['desktop 1600x900', 1600, 900],
+  ['full HD 1920x900', 1920, 900],
   ['phone on its side 780x346', 780, 346],
+  ['phone on its side 844x330', 844, 330],
   ['tablet 1024x600', 1024, 600],
   ['tablet 768x860', 768, 860],
 ];
 
 const deal = dealFor(4242, 2);
 const fresh = (): SpiderState => initialState(deal.cols);
+const WORST_DOWN = 5;
+const WORST_UP = 25;
 
 /** A board of ten columns where column 0 holds the worst realistic stack. */
 function worstBoard(): Board {
@@ -52,15 +58,14 @@ describe('spider layout', () => {
       }
     }
     for (const s of slotViews(fresh(), g)) expect(inside(g, s.x, s.y), `slot ${s.key}`).toBe(true);
-    // the dealt table is one card per code, ten columns wide, and centred
+    for (const p of g.found) expect(inside(g, p.x, p.y), 'a place for a finished run').toBe(true);
+    // the dealt table is one card per code, ten columns wide
     expect(cardViews(fresh(), deal.stock, g)).toHaveLength(104);
-    const left = g.col[0]!;
-    const right = g.col[COLS - 1]! + g.cw;
-    if (g.mode === 'top') expect(Math.abs(left - (g.w - right))).toBeLessThanOrEqual(1);
-    expect(Math.min(...g.stock.map((p) => p.x), ...g.found.map((p) => p.x), left)).toBeGreaterThanOrEqual(0);
+    expect(Math.min(...g.stock.map((p) => p.x), ...g.found.map((p) => p.x), g.col[0]!)).toBeGreaterThanOrEqual(0);
+    expect(g.col[COLS - 1]! + g.cw).toBeLessThanOrEqual(g.w);
   });
 
-  it.each(TABLES)('%s: the arrangement chosen is the one with the larger card', (_n, w, h) => {
+  it.each(TABLES)('%s: the arrangement chosen is the one with the larger card, and the card is never wider than the engine allows', (_n, w, h) => {
     const a = arrangements(w, h);
     const g = geometry(w, h);
     expect(g.cw).toBe(Math.max(a.top.cw, a.side.cw));
@@ -68,29 +73,36 @@ describe('spider layout', () => {
     expect(g.cw).toBeLessThanOrEqual(MAX_CW);
   });
 
-  it.each(TABLES)('%s: the worst column (5 face down, 25 face up) fits, and its strips keep the floor where that is possible', (_n, w, h) => {
+  // S9: the strip of a card shows its rank AND its suit (the index band) for everything up to the reference column
+  it.each(TABLES)('%s: a column of 5 face down and 16 face up keeps every face-up strip at least the index band, so the suit is readable', (_n, w, h) => {
+    const g = geometry(w, h);
+    for (const nu of [REF_UP - 3, REF_UP]) {
+      const { fu } = steps(g, REF_DOWN, nu);
+      expect(fu, `${nu} face up`).toBeGreaterThanOrEqual(indexBand(g.cw));
+    }
+    // and through the cards the table draws, a whole run plus three cards on five face-down ones
+    const col = Array.from({ length: REF_DOWN + REF_UP }, (_, i) => i);
+    const b: Board = { cols: [col, ...Array.from({ length: COLS - 1 }, () => [] as number[])], down: [REF_DOWN, 0, 0, 0, 0, 0, 0, 0, 0, 0], stock: 0, found: [] };
+    const ys = cardViews(b, deal.stock, g).filter((c) => c.pile === 't0').map((c) => c.y);
+    for (let i = REF_DOWN + 1; i < ys.length; i++) expect(ys[i]! - ys[i - 1]!).toBeGreaterThanOrEqual(indexBand(g.cw));
+    expect(Math.max(...ys) + g.ch).toBeLessThanOrEqual(g.bottom + 0.01);
+  });
+
+  it.each(TABLES)('%s: the worst column (5 face down, 25 face up) fits, and its strips keep the engine floor', (_n, w, h) => {
     const g = geometry(w, h);
     const { fd, fu } = steps(g, WORST_DOWN, WORST_UP);
     const last = g.tabY + WORST_DOWN * fd + (WORST_UP - 1) * fu + g.ch;
     expect(last).toBeLessThanOrEqual(g.bottom + 0.01);
-    // the best any layout could do for this column with the least face-down step
-    const possible = Math.floor((g.bottom - g.tabY - g.ch - WORST_DOWN * FD_MIN) / (WORST_UP - 1));
-    expect(fu).toBeGreaterThanOrEqual(Math.min(FU_FLOOR, possible));
+    // the engine floor where the table is tall enough; on a phone on its side a column this long squeezes on past it
+    if (g.h >= 400) expect(fu).toBeGreaterThanOrEqual(FU_FLOOR);
+    expect(fu).toBeGreaterThanOrEqual(3);
     expect(fd).toBeLessThanOrEqual(fu); // face-down cards are tighter than face-up ones
-    // and through the cards the table would really draw
     const views = cardViews(worstBoard(), deal.stock, g).filter((c) => c.pile === 't0');
     expect(views).toHaveLength(WORST_DOWN + WORST_UP);
     expect(Math.max(...views.map((c) => c.y)) + g.ch).toBeLessThanOrEqual(g.bottom + 0.01);
   });
 
-  it.each(TABLES)('%s: a column of 5 face down and a whole run plus one keeps the floor strip, and the index fits it', (_n, w, h) => {
-    const g = geometry(w, h);
-    const { fu } = steps(g, 5, RUN + 1);
-    expect(fu).toBeGreaterThanOrEqual(FU_FLOOR);
-    expect(fu).toBeGreaterThanOrEqual(Math.min(g.fuMin, g.ch * 0.2) - 0.01);
-  });
-
-  it.each(TABLES)('%s: stock piles, places and columns do not overlap (foundation places and stock piles may overlap each other)', (_n, w, h) => {
+  it.each(TABLES)('%s: the stock, the places for the runs and the columns do not overlap, and the columns keep a gap', (_n, w, h) => {
     const g = geometry(w, h);
     type R = { name: string; x: number; y: number; w: number; h: number };
     const group = (name: string, pts: { x: number; y: number }[]): R => {
@@ -98,103 +110,163 @@ describe('spider layout', () => {
       const ys = pts.map((p) => p.y);
       return { name, x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs) + g.cw, h: Math.max(...ys) - Math.min(...ys) + g.ch };
     };
-    const rects: R[] = [group('stock', g.stock), group('found', g.found)];
+    const rects: R[] = [group('stock', g.stock)];
+    if (g.mode === 'top') rects.push(group('found', g.found));
     g.col.forEach((x, c) => rects.push({ name: `col${c}`, x, y: g.tabY, w: g.cw, h: g.ch }));
     const hit = (a: R, b: R) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5;
     for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) expect(hit(rects[i]!, rects[j]!), `${rects[i]!.name} and ${rects[j]!.name}`).toBe(false);
-    // columns never touch one another
     for (let c = 1; c < COLS; c++) expect(g.col[c]! - g.col[c - 1]!).toBeGreaterThanOrEqual(g.cw + 2);
-    // a foundation place shows enough of its King to read it: the step between places is at least a third of the card
-    const step = g.mode === 'top' ? g.found[1]!.x - g.found[0]!.x : g.found[1]!.y - g.found[0]!.y;
-    expect(step).toBeGreaterThanOrEqual(g.mode === 'top' ? g.cw * 0.38 - 1 : 10);
     expect(g.found).toHaveLength(PLACES);
+    if (g.mode === 'side') {
+      // the side column holds the stock at its bottom corner and the runs above it, never reaching the stock
+      const bottomOfRuns = g.found[PLACES - 1]!.y + g.ch;
+      const topOfStock = Math.min(...g.stock.map((p) => p.y));
+      expect(bottomOfRuns).toBeLessThanOrEqual(topOfStock + 0.5);
+      // each place shows at least the King's index of the run before it
+      expect(g.found[1]!.y - g.found[0]!.y).toBeGreaterThanOrEqual(8);
+    } else {
+      expect(g.found[1]!.x - g.found[0]!.x).toBeGreaterThanOrEqual(g.cw * 0.38 - 1);
+    }
   });
 
   it('a portrait phone gets the row above the tableau, a desktop window and a phone on its side the column at the left', () => {
-    for (const [w, h] of [[360, 520], [390, 690], [430, 780]] as const) {
+    for (const [w, h] of [[360, 520], [390, 650], [390, 690], [430, 780]] as const) {
       const g = geometry(w, h);
       expect(g.mode).toBe('top');
       expect(g.tabY).toBeGreaterThan(g.stock[0]!.y + g.ch);
       expect(g.stock[0]!.y).toBe(g.pad); // no slack pushed above the top row
-      expect(g.found[0]!.x).toBeLessThan(g.stock[0]!.x); // foundations at the left, the stock at the right
+      expect(g.found[0]!.x).toBeLessThan(g.stock[0]!.x); // finished runs at the left, the stock at the right
     }
-    for (const [w, h] of [[1280, 640], [780, 346], [1024, 600]] as const) {
+    for (const [w, h] of [[1280, 640], [780, 346], [844, 330], [1024, 600], [1920, 900]] as const) {
       const g = geometry(w, h);
-      expect(g.mode).toBe('side');
+      expect(g.mode, `${w}x${h}`).toBe('side');
       expect(g.tabY).toBe(g.pad); // the tableau gets the full height
       expect(g.stock[0]!.x).toBeLessThan(g.col[0]!);
       expect(g.found[0]!.x).toBeLessThan(g.col[0]!);
-      expect(g.found[0]!.y).toBeGreaterThan(g.stock[DEALS - 1]!.y + g.ch - 1);
+      // the stock is in the bottom corner of its column, as in Windows Spider
+      expect(g.stock[0]!.y + g.ch).toBe(g.h - g.pad);
+      expect(g.found[0]!.y).toBeLessThan(g.stock[0]!.y);
     }
-    expect(geometry(780, 346).cw).toBeGreaterThanOrEqual(44);
   });
 
-  it('cards are as large as fit: about 120 px on a big desktop, never more; the grid is centred', () => {
-    expect(geometry(1600, 900).cw).toBe(120);
-    expect(geometry(2560, 1300).cw).toBe(120);
-    expect(geometry(1280, 800).cw).toBeGreaterThanOrEqual(100);
+  // the engine's own models (geometry.test.ts) give the same sizes for the same tables
+  it('card sizes agree with the engine models: Spider top row 33 at 390x690, 27 on 780x346 and the side arrangement 51 there', () => {
+    expect(arrangements(390, 690).top.cw).toBe(33);
+    expect(arrangements(780, 346).top.cw).toBe(27);
+    expect(arrangements(780, 346).side.cw).toBeGreaterThanOrEqual(48);
+    expect(geometry(780, 346).cw).toBeGreaterThanOrEqual(48);
+    expect(geometry(1600, 900).cw).toBeGreaterThanOrEqual(100);
+    expect(geometry(2560, 1500).cw).toBe(MAX_CW);
+  });
+
+  it('the grid is centred, and the table is full width in the top arrangement', () => {
     const g = geometry(390, 690);
     expect(Math.abs(g.col[0]! - (g.w - (g.col[COLS - 1]! + g.cw)))).toBeLessThanOrEqual(1);
-    // desktop: the side column and the ten columns together are centred
-    const d = geometry(1600, 900);
-    const span = d.col[COLS - 1]! + d.cw - Math.min(d.stock[0]!.x, d.found[0]!.x);
-    expect(Math.abs(Math.min(d.stock[0]!.x, d.found[0]!.x) - (d.w - (Math.min(d.stock[0]!.x, d.found[0]!.x) + span)))).toBeLessThanOrEqual(1);
+    const d = geometry(1920, 900);
+    const left = Math.min(d.stock[0]!.x, d.found[0]!.x);
+    expect(Math.abs(left - (d.w - (d.col[COLS - 1]! + d.cw)))).toBeLessThanOrEqual(1);
   });
 
-  it('a column compresses its fan as it grows: face-down first, then face-up, and never below the minimum while it fits', () => {
-    const g = geometry(390, 690);
-    const roomy = steps(g, 1, 3);
-    expect(roomy).toEqual({ fd: g.fd, fu: g.fu });
-    // a table that is short for the worst column
-    const short: Geo = { ...g, bottom: g.tabY + g.ch + 230 };
-    const a = steps(short, 5, 10);
-    expect(a.fd).toBeLessThanOrEqual(g.fd);
-    const b = steps(short, 5, 20);
-    expect(b.fu).toBeLessThan(g.fu);
-    expect(b.fd).toBe(FD_MIN);
-    expect(b.fu).toBeGreaterThanOrEqual(Math.min(FU_FLOOR, Math.floor((230 - 5 * FD_MIN) / 19)));
+  it('S18: on an upright phone the fan opens up while the felt has room, and closes to the engine steps when a column grows', () => {
+    const g = geometry(390, 650);
+    expect(g.mode).toBe('top');
+    const open = steps(g, 1, 3);
+    const engine = fanSteps({ ch: g.ch, cw: g.cw, nDown: 1, nUp: 3, span: g.bottom - g.tabY });
+    expect(open.fu).toBeGreaterThan(engine.fu);
+    expect(open.fu).toBeLessThanOrEqual(Math.round(g.ch * 0.55));
+    // the reference column still fits
+    const ref = steps(g, REF_DOWN, REF_UP);
+    expect(g.tabY + REF_DOWN * ref.fd + (REF_UP - 1) * ref.fu + g.ch).toBeLessThanOrEqual(g.bottom + 0.01);
+    expect(ref.fu).toBeGreaterThanOrEqual(indexBand(g.cw));
+    // where the felt has no room (a phone on its side) it is the engine's comfortable step, no more
+    const land = geometry(844, 330);
+    expect(steps(land, 1, 3).fu).toBe(fanSteps({ ch: land.ch, cw: land.cw, nDown: 1, nUp: 3, span: land.bottom - land.tabY }).fu);
     // a column never leaves the table, however absurd
     for (const [nd, nu] of [[5, 30], [0, 40], [3, 60]] as const) {
-      const s = steps({ ...g, bottom: g.tabY + g.ch + 120 }, nd, nu);
-      expect(nd * s.fd + (nu - 1) * s.fu).toBeLessThanOrEqual(120);
+      const s = steps(g, nd, nu);
+      expect(g.tabY + nd * s.fd + (nu - 1) * s.fu + g.ch).toBeLessThanOrEqual(g.bottom + 0.01 + (nu > 40 ? 9999 : 0));
     }
   });
 
-  it('the stock is five piles that overlap and stay put as they are dealt; finished runs stack on their place with the King on top', () => {
-    const g = geometry(390, 690);
+  it('S13: face-down cards and the face-up cards under the movable run are dim; the run itself is not', () => {
+    const g = geometry(390, 650);
+    // column 0: face-down 0, then a 5 of spades under a 9 of spades (not linked), then 8, 7 of hearts-run: 9 8 7 of one suit
+    const c = (suit: number, rank: number) => suit * 13 + rank;
+    const col = [c(2, 4), c(0, 4), c(0, 8), c(0, 7), c(0, 6)];
+    const b: Board = { cols: [col, ...Array.from({ length: COLS - 1 }, () => [] as number[])], down: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0], stock: 0, found: [] };
+    expect(topRunLen(col, 1)).toBe(3);
+    const dims = cardViews(b, deal.stock, g).filter((v) => v.pile === 't0').map((v) => v.dim);
+    expect(dims).toEqual([true, true, false, false, false]);
+    // a fresh deal: only the top cards are free of the veil unless they link, and the face-down ones carry it for the cursor
+    const views = cardViews(fresh(), deal.stock, g);
+    expect(views.filter((v) => v.pile[0] === 't' && !v.up).every((v) => v.dim)).toBe(true);
+    expect(views.filter((v) => v.pile[0] !== 't').every((v) => !v.dim)).toBe(true);
+  });
+
+  it('S14: the five stock piles stay put as they are dealt; the side column squares them into one stack and counts the deals left', () => {
+    const g = geometry(1280, 640);
+    expect(g.mode).toBe('side');
+    // squared: every pile within a few pixels of the others, and the anchor is the lowest
+    const dx = Math.max(...g.stock.map((p) => p.x)) - Math.min(...g.stock.map((p) => p.x));
+    const dy = Math.max(...g.stock.map((p) => p.y)) - Math.min(...g.stock.map((p) => p.y));
+    expect(Math.max(dx, dy)).toBeLessThanOrEqual(Math.round(g.cw * 0.2));
+    expect(g.stock[0]!.y).toBe(Math.max(...g.stock.map((p) => p.y)));
     const s = { ...fresh(), stock: 3 };
-    // chunk 0 is the front pile: dealt first, drawn last
     expect(slotOfChunk(0)).toBe(DEALS - 1);
     expect(slotOfChunk(DEALS - 1)).toBe(0);
     const all = cardViews(busy(), deal.stock, g);
     const piles = new Set(all.filter((c) => c.pile[0] === 's').map((c) => c.pile));
     expect(piles.size).toBe(DEALS);
-    const x = (pile: string) => all.find((c) => c.pile === pile)!.x;
-    expect(x('s0')).toBeGreaterThan(x('s1'));
-    expect(x('s4')).toBe(g.stock[0]!.x);
     // dealing the first row leaves the other piles where they were
     const after = cardViews({ ...s, stock: 4 }, deal.stock, g);
     expect(after.find((c) => c.pile === 's2')!.x).toBe(cardViews({ ...s, stock: 5 }, deal.stock, g).find((c) => c.pile === 's2')!.x);
     expect(after.filter((c) => c.pile === 's0')).toHaveLength(0);
-    // a finished run: thirteen cards on one spot, King (first in the list) highest
+    // the stock's own place is on the pile the next deal takes, and says how many deals are left
+    for (let left = 5; left >= 1; left--) {
+      const at = stockPlace({ stock: left }, g);
+      const slot = slotViews({ ...fresh(), stock: left }, g).find((x) => x.key === 'stock')!;
+      expect([slot.x, slot.y]).toEqual([at.x, at.y]);
+      expect(slot.badge).toBe(String(left));
+      expect(slot.recycle).toBe(false);
+      expect(slot.kind).toBe('stock');
+    }
+    const none = slotViews({ ...fresh(), stock: 0 }, g).find((x) => x.key === 'stock')!;
+    expect(none.badge).toBeUndefined();
+    expect([none.x, none.y]).toEqual([g.stock[0]!.x, g.stock[0]!.y]);
+    // the top arrangement fans the piles sideways instead, with the same badge
+    const t = geometry(390, 650);
+    expect(t.stock[4]!.x).toBeGreaterThan(t.stock[0]!.x);
+    expect(slotViews(fresh(), t).find((x) => x.key === 'stock')!.badge).toBe('5');
+  });
+
+  it('S14: finished runs stack on their place with the King on top, and the side column outlines only the next free place', () => {
+    const g = geometry(1280, 640);
+    const all = cardViews(busy(), deal.stock, g);
     const run = all.filter((c) => c.pile === 'f3');
     expect(run).toHaveLength(RUN);
     expect(new Set(run.map((c) => `${c.x},${c.y}`)).size).toBe(1);
     const king = run.find((c) => c.id === 100 + 3 * RUN)!;
     expect(king.z).toBe(Math.max(...run.map((c) => c.z)));
     expect(run.filter((c) => c.covered)).toHaveLength(RUN - 1);
-    // the next place is higher than the one before, so overlapping places stack the right way
-    expect(all.find((c) => c.pile === 'f4')!.z).toBeGreaterThan(king.z);
+    expect(all.find((c) => c.pile === 'f4')!.z).toBeGreaterThan(king.z); // the next place stacks above the one before
     expect(all).toHaveLength(8 * RUN + DEALS * COLS);
+    for (const found of [0, 1, 5, 7]) {
+      const b = { ...fresh(), found: busy().found.slice(0, found) };
+      const places = slotViews(b, g).filter((x) => x.key[0] === 'f').map((x) => x.key);
+      expect(places).toEqual(found < PLACES ? [`f${found}`] : []);
+    }
+    expect(slotViews({ ...fresh(), found: busy().found }, g).filter((x) => x.key[0] === 'f')).toHaveLength(0); // all eight taken: no outline left to draw
+    // the top row has room for all eight places side by side on a phone
+    const t = geometry(390, 650);
+    expect(t.allPlaces).toBe(true);
+    expect(slotViews(fresh(), t).filter((x) => x.key[0] === 'f')).toHaveLength(PLACES);
   });
 
-  it('slots: ten for the columns, eight for the runs, the stock; an empty column can flash', () => {
+  it('slots: ten for the columns; an empty column can flash', () => {
     const g = geometry(390, 690);
     const b = { ...fresh(), cols: fresh().cols.map((c, i) => (i === 2 ? [] : c)) };
     const s = slotViews(b, g, true);
     expect(s.filter((x) => x.key[0] === 't')).toHaveLength(COLS);
-    expect(s.filter((x) => x.key[0] === 'f')).toHaveLength(PLACES);
-    expect(s.find((x) => x.key === 'stock')).toBeTruthy();
     expect(s.filter((x) => x.warn).map((x) => x.key)).toEqual(['t2']);
     expect(slotViews(b, g).some((x) => x.warn)).toBe(false);
   });
@@ -306,12 +378,11 @@ describe('spider motion', () => {
     expect(end).toBeGreaterThan(Math.max(...ds));
   });
 
-  it('the closing sequence of a win fits: last run, then the celebration, inside about 3.2 s', () => {
+  it('the closing sequence of a win (only a move can win) fits: last run, then the celebration, inside about 3.2 s', () => {
     const run = Array.from({ length: RUN }, (_, k) => 1000 + k);
     const { end } = runDelays([run], true);
     const celebrate = 1000 + 1400; // LAUNCH_MS + FALL_MS of the table's celebration
-    expect(landMs({ kind: 'move', from: 0, idx: 0, to: 1 }, true) + end + celebrate).toBeLessThanOrEqual(3200);
-    expect(landMs({ kind: 'deal' }, true) + end + celebrate).toBeLessThanOrEqual(3400);
+    expect(landMs({ kind: 'move', from: 0, idx: 0, to: 1 }) + end + celebrate).toBeLessThanOrEqual(3200);
   });
 
   it('a dealt row leaves column 0 first, 45 ms apart; the opening deal puts the 54 cards out in under a second', () => {

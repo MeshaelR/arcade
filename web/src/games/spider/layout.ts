@@ -1,16 +1,18 @@
 /**
  * Pure layout maths for the Spider table: where every card sits for a given table size, and where a dragged run may
- * land. No DOM. Ten columns, eight places for finished runs, and the stock as up to five overlapping piles (one per deal
- * left). Two arrangements are computed and `geometry` takes the one that gives the larger card:
- *   top   the foundations at the left and the stock at the right in one row above the tableau (a portrait phone, a tablet)
- *   side  stock and foundations in ONE column at the left, the tableau using the full height (a desktop window, a phone on
- *         its side)
- * Everything is anchored to the TOP of the table. A column that grows compresses its fan instead of leaving the table:
- * face-down cards first (they carry no information), then face-up ones, never below what the index needs where that fits.
+ * land. No DOM. Ten columns, eight places for finished runs, and the stock as up to five piles (one per deal left).
+ * Two arrangements are computed and `geometry` takes the one that gives the larger card:
+ *   top   one row above the tableau, the finished runs at the left and the stock at the right (a portrait phone, a tablet)
+ *   side  the stock and the finished runs in a column of their own at the left, the stock at its bottom corner as in
+ *         Windows Spider, and the ten columns beside it using the full height (a desktop window, a phone on its side)
+ * The card size and every fan step come from the shared engine geometry (lib/cards/geometry.ts): the card is the largest
+ * for which a reference column of five face-down and sixteen face-up cards fits with its face-up step at indexBand, so a
+ * strip always shows rank AND suit; a column that grows compresses its fan below that comfortable step by fanSteps. Where
+ * the table is roomier than that, the fan opens up (fuWish) so each card of a run is a bigger target.
  */
-import { CARD_RATIO } from '../../lib/cards/geometry';
+import { MAX_CW, cardHeight, fanSteps, fitCard, indexBand } from '../../lib/cards/geometry';
 import type { CardView, DropZone, SlotView } from '../../lib/cards/types';
-import { COLS, DEALS, RUN, canMove, rankOf, suitOf } from '../../../../games/spider/rules';
+import { COLS, DEALS, RUN, canMove, rankOf, suitOf, topRunLen } from '../../../../games/spider/rules';
 import type { Board } from '../../../../games/spider/rules';
 
 export interface Pt {
@@ -34,105 +36,98 @@ export interface Geo {
   bottom: number;
   /** The five stock piles by slot: slot 0 is the anchor and stays put, slot 4 is the front pile (the next deal). */
   stock: Pt[];
-  /** The eight places finished runs go to, in the order they are filled. They may overlap on a narrow table. */
+  /** The eight places finished runs go to, in the order they are filled. In the top row they sit side by side, in the side column they fan downward. */
   found: Pt[];
-  /** Preferred steps of a face-down and a face-up card in a column. */
-  fd: number;
-  fu: number;
-  /** The least a face-down step compresses to, and the least a face-up strip keeps while the column still fits. */
-  fdMin: number;
-  fuMin: number;
+  /** Whether every place is drawn (they do not overlap), or only the next free one. */
+  allPlaces: boolean;
+  /** The face-up step a column opens up to when the table has room (engine `fanSteps` fuComfort). */
+  fuWish: number;
 }
 
-/** A card is never wider than this, however big the window. */
-export const MAX_CW = 120;
-export const MIN_CW = 22;
-export const FD_MIN = 5;
-/** The face-up strip never needs to be more than this where it fits (a tiny index is read in 14 px). */
-export const FU_FLOOR = 14;
-/** The column the card size is chosen for: five face down, a whole king-to-ace run and one more face up. */
-export const DESIGN_DOWN = 5;
-export const DESIGN_UP = RUN + 1;
-/** The worst column the table must still hold without a card leaving it. */
-export const WORST_DOWN = 5;
-export const WORST_UP = 25;
+/** The column the card size is chosen for: five face down, a whole king-to-ace run and three more face up. */
+export const REF_DOWN = 5;
+export const REF_UP = RUN + 3;
 /** Places for finished runs: eight, one per run of the two decks. */
 export const PLACES = 8;
+/** The fan never opens beyond this share of the card's height. */
+const OPEN_MAX = 0.55;
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
-const sizeOf = (cw: number): number => Math.round(cw * CARD_RATIO);
-/** The strip a face-up card needs for its rank to be read in full (the index sits in the top 17 to 23 % of the card). */
-const fuFloor = (ch: number): number => Math.max(FU_FLOOR, Math.ceil(ch * 0.2));
 
 function margins(w: number): { pad: number; gap: number } {
-  return { pad: clamp(Math.round(w * 0.01), 3, 12), gap: clamp(Math.round(w * 0.008), 3, 12) };
+  return { pad: clamp(Math.round(w * 0.012), 4, 12), gap: clamp(Math.round(w * 0.012), 3, 14) };
 }
+/** Space between a card row and the cards under it (top arrangement). */
+const rowGapOf = (ch: number): number => clamp(Math.round(ch * 0.08), 6, 14);
+/** Width between the side column and the tableau. */
+const laneOf = (cw: number, gap: number): number => Math.max(gap * 2, Math.round(cw * 0.14));
+/** How far the five stock piles of the side column are offset from each other, so they read as one squared stack. */
+const stackOffset = (cw: number): number => Math.max(2, Math.round(cw * 0.035));
 
-interface Plan {
-  cw: number;
-  ch: number;
-  pad: number;
-  gap: number;
-  /** top: gap between the foundation row and the columns; side: width of the lane between the side column and the columns. */
-  lane: number;
-  /** top: horizontal stock step; side: vertical stock step. */
-  ss: number;
-  /** step between foundation places (horizontal in top, vertical in side). */
-  fs: number;
-  /** y of the first foundation place (side only). */
-  fy: number;
-  tabY: number;
-}
-
-/** What the bigger cards cost, per arrangement; null when this card size does not fit the table. */
-function plan(mode: 'top' | 'side', cw: number, w: number, h: number): Plan | null {
+function topCard(w: number, h: number): number {
   const { pad, gap } = margins(w);
-  const ch = sizeOf(cw);
-  const floor = fuFloor(ch);
-  const designHeight = ch + DESIGN_DOWN * FD_MIN + (DESIGN_UP - 1) * floor;
-  if (mode === 'top') {
-    const grid = COLS * cw + (COLS - 1) * gap;
-    if (grid + 2 * pad > w) return null;
-    const rg = clamp(Math.round(ch * 0.1), 4, 12);
-    const tabY = pad + ch + rg;
-    if (tabY + designHeight + pad > h) return null;
-    const ss = Math.max(6, Math.round(cw * 0.26));
-    const stockW = cw + (DEALS - 1) * ss;
-    const rowGap = Math.max(gap, Math.round(cw * 0.3));
-    const fs = Math.min(cw + gap, Math.floor((grid - stockW - rowGap - cw) / (PLACES - 1)));
-    if (fs < Math.max(8, Math.round(cw * 0.38))) return null;
-    return { cw, ch, pad, gap, lane: rowGap, ss, fs, fy: pad, tabY };
-  }
-  const lane = Math.max(gap * 2, Math.round(cw * 0.14));
-  if (cw + lane + COLS * cw + (COLS - 1) * gap + 2 * pad > w) return null;
-  if (pad + designHeight + pad > h) return null;
-  const ss = Math.max(6, Math.round(ch * 0.1));
-  const stockH = ch + (DEALS - 1) * ss;
-  const vg = Math.max(gap, Math.round(ch * 0.06));
-  const fy = pad + stockH + vg;
-  const fs = Math.min(ch + gap, Math.floor((h - pad - fy - ch) / (PLACES - 1)));
-  if (fs < Math.max(10, Math.round(ch * 0.16))) return null;
-  return { cw, ch, pad, gap, lane, ss, fs, fy, tabY: pad };
+  return fitCard({
+    maxCw: MAX_CW,
+    widthCw: Math.floor((w - 2 * pad - (COLS - 1) * gap) / COLS),
+    availH: h,
+    refDown: REF_DOWN,
+    refUp: REF_UP,
+    extraH: (ch) => 2 * pad + ch + rowGapOf(ch),
+  });
 }
 
-function largest(mode: 'top' | 'side', w: number, h: number): Plan {
+function sideCard(w: number, h: number): number {
   const { pad, gap } = margins(w);
-  for (let cw = Math.min(MAX_CW, Math.floor((w - 2 * pad) / COLS)); cw >= MIN_CW; cw--) {
-    const p = plan(mode, cw, w, h);
-    if (p) return p;
-  }
-  // nothing fits (a table far smaller than any phone): the smallest card, laid out anyway
-  const cw = MIN_CW;
-  const ch = sizeOf(cw);
-  const ss = 6;
-  return { cw, ch, pad, gap, lane: gap * 2, ss, fs: Math.max(4, Math.min(cw + gap, 8)), fy: pad + ch + 4 * ss + gap, tabY: mode === 'top' ? pad + ch + 4 : pad };
+  let widthCw = Math.floor((w - 2 * pad - (COLS - 1) * gap) / (COLS + 1));
+  while (widthCw > 1 && (COLS + 1) * widthCw + laneOf(widthCw, gap) + (COLS - 1) * gap + 2 * pad > w) widthCw--;
+  return fitCard({ maxCw: MAX_CW, widthCw, availH: h, refDown: REF_DOWN, refUp: REF_UP, extraH: 2 * pad });
 }
 
-function build(mode: 'top' | 'side', p: Plan, w: number, h: number): Geo {
-  const { cw, ch, pad, gap } = p;
+/** The face-up step that lets the reference column fill the table's height, between the engine's comfortable step and OPEN_MAX of a card. */
+function wish(cw: number, ch: number, span: number): number {
+  const fdC = Math.max(6, Math.round(ch * 0.1));
+  const room = Math.floor((span - ch - REF_DOWN * fdC) / (REF_UP - 1));
+  return clamp(room, Math.round(indexBand(cw) * 1.3), Math.max(Math.round(indexBand(cw) * 1.3), Math.round(ch * OPEN_MAX)));
+}
+
+function build(mode: 'top' | 'side', cw: number, w: number, h: number): Geo {
+  const { pad, gap } = margins(w);
+  const ch = cardHeight(cw);
   const grid = COLS * cw + (COLS - 1) * gap;
-  const fuMin = fuFloor(ch);
-  const common = {
+  if (mode === 'top') {
+    const rg = rowGapOf(ch);
+    const tabY = pad + ch + rg;
+    const x0 = Math.round((w - grid) / 2);
+    const ss = Math.max(6, Math.round(cw * 0.26));
+    const anchor = x0 + grid - (cw + (DEALS - 1) * ss);
+    const stockW = cw + (DEALS - 1) * ss;
+    const fs = Math.max(8, Math.min(cw + gap, Math.floor((grid - stockW - Math.max(gap, Math.round(cw * 0.3)) - cw) / (PLACES - 1))));
+    return {
+      mode,
+      w,
+      h,
+      cw,
+      ch,
+      pad,
+      gap,
+      col: Array.from({ length: COLS }, (_, c) => x0 + c * (cw + gap)),
+      tabY,
+      bottom: h - pad,
+      stock: Array.from({ length: DEALS }, (_, j) => ({ x: anchor + j * ss, y: pad })),
+      found: Array.from({ length: PLACES }, (_, i) => ({ x: x0 + i * fs, y: pad })),
+      allPlaces: fs >= cw,
+      fuWish: wish(cw, ch, h - pad - tabY),
+    };
+  }
+  const lane = laneOf(cw, gap);
+  const total = cw + lane + grid;
+  const x0 = Math.round((w - total) / 2);
+  const o = stackOffset(cw);
+  const yStock = h - pad - ch;
+  // the finished runs fan downward from the top of the column, down to just above the stock
+  const free = yStock - 4 * o - gap - pad;
+  const fs = clamp(Math.floor((free - ch) / (PLACES - 1)), 8, Math.round(ch * 0.5));
+  return {
     mode,
     w,
     h,
@@ -140,37 +135,19 @@ function build(mode: 'top' | 'side', p: Plan, w: number, h: number): Geo {
     ch,
     pad,
     gap,
-    tabY: p.tabY,
+    col: Array.from({ length: COLS }, (_, c) => x0 + cw + lane + c * (cw + gap)),
+    tabY: pad,
     bottom: h - pad,
-    fd: Math.max(FD_MIN, Math.round(ch * 0.14)),
-    fu: Math.max(fuMin, Math.round(ch * 0.36)),
-    fdMin: FD_MIN,
-    fuMin,
-  };
-  if (mode === 'top') {
-    const x0 = Math.round((w - grid) / 2);
-    const anchor = x0 + grid - (cw + (DEALS - 1) * p.ss);
-    return {
-      ...common,
-      col: Array.from({ length: COLS }, (_, c) => x0 + c * (cw + gap)),
-      stock: Array.from({ length: DEALS }, (_, j) => ({ x: anchor + j * p.ss, y: pad })),
-      found: Array.from({ length: PLACES }, (_, i) => ({ x: x0 + i * p.fs, y: pad })),
-    };
-  }
-  const total = cw + p.lane + grid;
-  const x0 = Math.round((w - total) / 2);
-  const c0 = x0 + cw + p.lane;
-  return {
-    ...common,
-    col: Array.from({ length: COLS }, (_, c) => c0 + c * (cw + gap)),
-    stock: Array.from({ length: DEALS }, (_, j) => ({ x: x0, y: pad + j * p.ss })),
-    found: Array.from({ length: PLACES }, (_, i) => ({ x: x0, y: p.fy + i * p.fs })),
+    stock: Array.from({ length: DEALS }, (_, j) => ({ x: x0 + j * o, y: yStock - j * o })),
+    found: Array.from({ length: PLACES }, (_, i) => ({ x: x0, y: pad + i * fs })),
+    allPlaces: false,
+    fuWish: wish(cw, ch, h - 2 * pad),
   };
 }
 
 /** Both arrangements for a table of this size, for the tests and for `geometry`. */
 export function arrangements(w: number, h: number): { top: Geo; side: Geo } {
-  return { top: build('top', largest('top', w, h), w, h), side: build('side', largest('side', w, h), w, h) };
+  return { top: build('top', topCard(w, h), w, h), side: build('side', sideCard(w, h), w, h) };
 }
 
 /**
@@ -185,31 +162,34 @@ export function geometry(w: number, h: number): Geo {
 
 /**
  * Vertical step between face-down and face-up cards of a column holding `nDown` + `nUp` cards, compressed so the last
- * card ends inside the table: face-down cards tighten first, then face-up ones.
+ * card ends inside the table: the engine's fanSteps, with this table's roomier comfortable step.
  */
 export function steps(g: Geo, nDown: number, nUp: number): { fd: number; fu: number } {
-  const span = g.bottom - g.tabY - g.ch;
+  const span = g.bottom - g.tabY;
+  const r = fanSteps({ ch: g.ch, cw: g.cw, nDown, nUp, span, fuComfort: g.fuWish });
+  // the engine stops at its floors and lets the column overflow; a column that long (twenty-odd cards on a short table) is
+  // squeezed on, because a card must never leave the table
   const downSteps = nUp > 0 ? nDown : Math.max(0, nDown - 1);
   const upSteps = Math.max(0, nUp - 1);
-  let fd = g.fd;
-  let fu = g.fu;
-  if (downSteps * fd + upSteps * fu <= span) return { fd, fu };
-  if (downSteps > 0) fd = Math.max(g.fdMin, Math.min(fd, Math.floor((span - upSteps * fu) / downSteps)));
-  if (downSteps * fd + upSteps * fu <= span) return { fd, fu };
-  fd = Math.min(fd, g.fdMin);
-  if (upSteps > 0) fu = Math.min(fu, Math.floor((span - downSteps * fd) / upSteps));
-  // far past the floor (a very short table): the face-down cards give up more, so the face-up ones keep a strip
-  if (upSteps > 0 && fu < 8 && downSteps > 0) {
-    fd = clamp(Math.floor((span - upSteps * 8) / downSteps), 2, fd);
-    fu = Math.min(g.fu, Math.floor((span - downSteps * fd) / upSteps));
-  }
-  return { fd, fu: Math.max(1, fu) };
+  const room = span - g.ch;
+  if (downSteps * r.fd + upSteps * r.fu <= room) return r;
+  let { fd, fu } = r;
+  if (upSteps > 0) fu = Math.max(2, Math.min(fu, Math.floor((room - downSteps * fd) / upSteps)));
+  if (downSteps * fd + upSteps * fu > room && downSteps > 0) fd = Math.max(1, Math.min(fd, Math.floor((room - upSteps * fu) / downSteps)));
+  if (downSteps * fd + upSteps * fu > room && upSteps > 0) fu = Math.max(1, Math.floor((room - downSteps * fd) / upSteps));
+  return { fd, fu };
 }
 
 /** Which slot a stock chunk sits in: chunk 0 is dealt first and sits at the front (slot 4), so nothing moves when it goes. */
 export const slotOfChunk = (chunk: number): number => DEALS - 1 - chunk;
 
-/** All cards the table shows for a board: the tableau, the finished runs and the piles of the stock still to deal. */
+/** Where the stock's own place (its outline, its count badge) is: on the pile the next deal takes, or on the anchor when none is left. */
+export const stockPlace = (b: Pick<Board, 'stock'>, g: Geo): Pt => g.stock[b.stock > 0 ? b.stock - 1 : 0]!;
+
+/**
+ * All cards the table shows for a board: the tableau, the finished runs and the piles of the stock still to deal. A face-up
+ * card that is not part of its column's movable run (`topRunLen`) is `dim`, and so is a face-down one, which only sets the cursor.
+ */
 export function cardViews(b: Board, stockCards: readonly number[], g: Geo): CardView[] {
   const out: CardView[] = [];
   const put = (code: number, v: Omit<CardView, 'id' | 'rank' | 'suit'>): void => {
@@ -219,9 +199,10 @@ export function cardViews(b: Board, stockCards: readonly number[], g: Geo): Card
     const col = b.cols[c]!;
     const nd = b.down[c]!;
     const { fd, fu } = steps(g, nd, col.length - nd);
+    const movableFrom = col.length - topRunLen(col, nd);
     let y = g.tabY;
     for (let i = 0; i < col.length; i++) {
-      put(col[i]!, { x: g.col[c]!, y, z: 10 + i, up: i >= nd, pile: `t${c}`, idx: i });
+      put(col[i]!, { x: g.col[c]!, y, z: 10 + i, up: i >= nd, pile: `t${c}`, idx: i, dim: i < movableFrom });
       y += i < nd ? fd : fu;
     }
   }
@@ -241,12 +222,19 @@ export function cardViews(b: Board, stockCards: readonly number[], g: Geo): Card
   return out;
 }
 
-/** The outlined places: ten columns (any card goes on an empty one), eight for the finished runs, and the stock's anchor. */
+/**
+ * The outlined places: ten columns (any card goes on an empty one), the places for the finished runs (all eight where they
+ * sit apart, otherwise only the next free one), and the stock, which carries the number of deals left.
+ */
 export function slotViews(b: Board, g: Geo, warnEmpty = false): SlotView[] {
   const out: SlotView[] = [];
   for (let c = 0; c < COLS; c++) out.push({ key: `t${c}`, x: g.col[c]!, y: g.tabY, kind: 'empty', warn: warnEmpty && b.cols[c]!.length === 0 });
-  for (let i = 0; i < PLACES; i++) out.push({ key: `f${i}`, x: g.found[i]!.x, y: g.found[i]!.y, kind: 'foundation' });
-  out.push({ key: 'stock', x: g.stock[0]!.x, y: g.stock[0]!.y, kind: 'empty' });
+  for (let i = 0; i < PLACES; i++) {
+    if (!g.allPlaces && i !== b.found.length) continue;
+    out.push({ key: `f${i}`, x: g.found[i]!.x, y: g.found[i]!.y, kind: 'foundation' });
+  }
+  const at = stockPlace(b, g);
+  out.push({ key: 'stock', x: at.x, y: at.y, kind: 'stock', recycle: false, ...(b.stock > 0 ? { badge: String(b.stock) } : {}) });
   return out;
 }
 

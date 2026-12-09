@@ -10,7 +10,7 @@
  * with a hand-made evaluation; after each deal it keeps the K best boards. Deterministic: no clock,
  * no Math.random, so the same deal and tier always give the same answer.
  */
-import { COLS, VALUES, canDeal, canMove, cloneBoard, dealInPlace, forkBoard, linked, moveInPlace, nextRow, rankOf, suitOf, targets, valueBoard } from './rules';
+import { COLS, VALUES, canDeal, canDealStrict, canMove, cloneBoard, dealInPlace, forkBoard, linked, moveInPlace, nextRow, rankOf, suitOf, targets, valueBoard } from './rules';
 import type { Action, Board } from './rules';
 
 /** Packed action: -1 = deal, else (from * 128 + idx) * 10 + to. */
@@ -52,7 +52,7 @@ export function genCodes(b: Board, out: Code[] = []): Code[] {
       }
     }
   }
-  if (canDeal(b)) out.push(DEAL_CODE);
+  if (canDealStrict(b)) out.push(DEAL_CODE);
   return out;
 }
 
@@ -211,7 +211,7 @@ export function solveFrom(start: Board, stockCards: readonly number[], tier: Tie
       while (heap.size > 0 && budget-- > 0) {
         const id = heap.pop();
         const board = (nodes[id] as SNode).board as Board;
-        if (!last && canDeal(board)) visited.push({ score: evaluate(board), id });
+        if (!last && canDealStrict(board)) visited.push({ score: evaluate(board), id });
         genCodes(board, buf);
         for (const code of buf) {
           if (code < 0) continue; // a deal ends the stage; handled below
@@ -267,7 +267,7 @@ export function solveDeal(cols: readonly (readonly number[])[], stockCards: read
 /** The board after one action, or null when it is not legal. Never mutates `b`. */
 export function applyAction(b: Board, a: Action, stockCards: readonly number[]): Board | null {
   if (a.kind === 'deal') {
-    if (!canDeal(b)) return null;
+    if (!canDealStrict(b)) return null;
     const child = cloneBoard(b);
     dealInPlace(child, nextRow(stockCards, b.stock));
     return child;
@@ -310,6 +310,9 @@ export class Hinter {
 
   next(board: Board): Action | null {
     const b = valueBoard(board);
+    // the endgame deal (fewer than ten cards on the table, a column empty) is the one way forward, and the search never
+    // looks at it: without this the hint would shuffle cards between empty columns for ever
+    if (canDeal(b) && !canDealStrict(b)) return { kind: 'deal' };
     const key = boardKey(b);
     this.seen.add(key);
     const onLine = this.line ? this.line.keys.indexOf(key) : -1;

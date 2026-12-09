@@ -5,7 +5,7 @@ import { dealFor, deck } from './deal';
 import type { Suits } from './deal';
 import logic, { LISTS } from './index';
 import {
-  RUN, VALUES, cardCounts, describeMove, hasAnyMove, initialState, play, rankOf, restartState, scoreOf, suitOf, undoLast, valueBoard,
+  RUN, VALUES, canDeal, cardCounts, describeMove, hasAnyMove, initialState, play, rankOf, restartState, scoreOf, suitOf, targets, undoLast, valueBoard,
 } from './rules';
 import type { Action, Board, SpiderState } from './rules';
 import { Hinter, TIERS, genCodes, solveFrom, unpack } from './solver';
@@ -195,9 +195,12 @@ describe('hasAnyMove', () => {
     s.down[0] = 1;
     expect(hasAnyMove(s)).toBe(true);
   });
-  it('a stock with an empty column and no moves is stuck', () => {
+  it('a stock with an empty column and fewer than ten cards on the table can still be dealt (no column could ever be filled)', () => {
     const s = blank();
     s.cols[0] = [c(0, 5)];
+    expect(hasAnyMove(s)).toBe(true);
+    expect(canDeal(s)).toBe(true);
+    s.stock = 0;
     expect(hasAnyMove(s)).toBe(false);
   });
 });
@@ -246,6 +249,13 @@ describe('describeMove', () => {
   });
 });
 
+/** The first legal column move of a dealt table. */
+function firstMoveOf(p: ReturnType<typeof logic.generate>): Action {
+  const s = logic.initialState(p);
+  for (let f = 0; f < COLS; f++) for (const to of targets(s, f, s.cols[f]!.length - 1)) return { kind: 'move', from: f, idx: s.cols[f]!.length - 1, to };
+  throw new Error('no move');
+}
+
 describe('validate (genVersion 2)', () => {
   const p = logic.generate(777, 's1');
   const fresh = () => JSON.parse(JSON.stringify(logic.initialState(p))) as SpiderState;
@@ -285,7 +295,11 @@ describe('validate (genVersion 2)', () => {
     expect(logic.validate!(p, { ...s, undo: [[0, 0, 1, 0, 0, -1]] })).toBe(false); // from === to
     expect(logic.validate!(p, { ...s, undo: [[0, 0, 1, 1, 2, -1]] })).toBe(false);
     expect(logic.validate!(p, { ...s, undo: [[0, 0, 1, 1, 0, 3]] })).toBe(false); // a run left, none was found
-    expect(logic.validate!(p, { ...s, undo: [[0, 0, 1, 1, 0, -1]] })).toBe(true);
+    // a move entry is accepted when it can be reversed on this board, and only then
+    const a = firstMoveOf(p);
+    const moved = play(p.stock, logic.initialState(p), a)!;
+    expect(logic.validate!(p, JSON.parse(JSON.stringify(moved)))).toBe(true);
+    expect(logic.validate!(p, { ...s, undo: [[0, 0, 1, 1, 0, -1]] })).toBe(false);
   });
 });
 

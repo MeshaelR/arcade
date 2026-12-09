@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { dealFor } from './deal';
 import { LISTS } from './index';
-import { initialState, isWon, play } from './rules';
+import { canDeal, canDealStrict, initialState, isWon, play } from './rules';
 import type { SpiderState } from './rules';
 import { Hinter, boardKey } from './solver';
 import { SUITS_OF } from './testkit';
@@ -53,5 +53,17 @@ describe('Hint', () => {
     const s = initialState(d.cols);
     const h = new Hinter(d.stock);
     expect(h.next(s)).toEqual(h.next(s));
+  });
+});
+
+describe('the endgame deal', () => {
+  it('the solver searches with the strict rule (lists and lines unchanged), but a hint still offers a deal that is legal only by the exception', () => {
+    const c = (rank: number, copy = 0) => copy * 52 + rank;
+    const b = { cols: Array.from({ length: 10 }, () => [] as number[]), down: new Array<number>(10).fill(0), stock: 1, found: [] as number[][] };
+    b.cols[0] = [c(12), c(11), c(10)];
+    const stock = Array.from({ length: 50 }, (_, i) => c(i % 13, 1 + (i % 7)));
+    expect(canDealStrict(b)).toBe(false);
+    expect(canDeal(b)).toBe(true);
+    expect(new Hinter(stock).next(b)).toEqual({ kind: 'deal' });
   });
 });

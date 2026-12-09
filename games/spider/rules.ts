@@ -120,8 +120,29 @@ export function canMove(b: Board, from: number, idx: number, to: number): boolea
   return rankOf(dst[dst.length - 1] as number) === rankOf(src[idx] as number) + 1;
 }
 
-export function canDeal(b: Board): boolean {
+/** Cards on the table (the tableau, not the stock and not the finished runs). */
+export function tableCards(b: Board): number {
+  let n = 0;
+  for (const c of b.cols) n += c.length;
+  return n;
+}
+
+/**
+ * The deal rule of genVersion 1: stock left and every column filled. The solver searches with this one, so the winnable
+ * lists and the lines the solver finds are exactly what they were; `canDeal` only adds an endgame exception the solver
+ * never needs.
+ */
+export function canDealStrict(b: Board): boolean {
   return b.stock > 0 && b.cols.every((c) => c.length > 0);
+}
+
+/**
+ * A deal puts one card on every column, so the rule is that no column may be empty. The one exception: with fewer
+ * cards on the table than columns (a player who has cleared everything dealt so far) no filling is possible, so the
+ * deal is allowed or the game could never be finished. The deal puts a card on the empty columns too.
+ */
+export function canDeal(b: Board): boolean {
+  return canDealStrict(b) || (b.stock > 0 && tableCards(b) < COLS);
 }
 
 /** The order a tap tries destinations in: same-suit builds, then the longest resulting run, empty columns last. */
@@ -313,6 +334,49 @@ export function hasAnyMove(b: Board): boolean {
   for (let c = 0; c < COLS; c++) {
     const n = (b.cols[c] as number[]).length;
     for (let i = b.down[c] as number; i < n; i++) if (targets(b, c, i).length > 0) return true;
+  }
+  return false;
+}
+
+/** Positions `canProgress` looks at before it gives up and says it does not know. */
+export const PROGRESS_CAP = 3000;
+
+/**
+ * Can the player still change anything that matters, by moves alone? Progress is a deal that becomes possible, a face-down
+ * card that turns over, or a run that completes. Breadth first over `targets` moves with a visited set keyed on the
+ * columns (their order is irrelevant), so the endless shuffling of a card between two cards it fits on is one position.
+ *   true   some sequence of moves makes progress (or a deal is possible now)
+ *   false  every position reachable by moves was seen and none makes progress: the game is lost unless the player undoes
+ *   null   more than `cap` positions: unknown, to be treated as live
+ * `hasAnyMove` is true in nearly every lost ending (a 7 that can sit on either of two 8s for ever); this is the test for
+ * the "no useful moves" notice. Callers test isWon first. Pure, and cheap enough for a few thousand positions on a phone.
+ */
+export function canProgress(b: Board, cap: number = PROGRESS_CAP): boolean | null {
+  if (canDeal(b)) return true;
+  const keyOf = (x: Board): string =>
+    x.cols
+      .map((col, c) => `${x.down[c]}:${col.map((v) => v % VALUES).join(',')}`)
+      .sort()
+      .join('|');
+  const seen = new Set<string>([keyOf(b)]);
+  const queue: Board[] = [b];
+  for (let head = 0; head < queue.length; head++) {
+    const cur = queue[head] as Board;
+    for (let from = 0; from < COLS; from++) {
+      const n = (cur.cols[from] as number[]).length;
+      for (let idx = cur.down[from] as number; idx < n; idx++) {
+        for (const to of targets(cur, from, idx)) {
+          const next = forkBoard(cur, from, to);
+          const e = moveInPlace(next, from, idx, to);
+          if (e[4] === 1 || (e[5] as number) >= 0 || canDeal(next)) return true;
+          const k = keyOf(next);
+          if (seen.has(k)) continue;
+          if (seen.size >= cap) return null;
+          seen.add(k);
+          queue.push(next);
+        }
+      }
+    }
   }
   return false;
 }
