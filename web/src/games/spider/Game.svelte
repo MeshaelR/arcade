@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import type { GameProps } from '../../../../games/core/types';
   import type { SpiderPuzzle } from '../../../../games/spider/index';
-  import { COLS, canDeal, canMove, isMovable, play, rankTargets, undoLast } from '../../../../games/spider/rules';
+  import { COLS, canDeal, canMove, isMovable, play, rankOf, rankTargets, suitOf, undoLast } from '../../../../games/spider/rules';
   import type { Action, SpiderState } from '../../../../games/spider/rules';
   import { Hinter } from '../../../../games/spider/solver';
   import { GLYPHS, PAD, RANKS, RANK_NAMES, SUIT_NAMES, layout } from './layout';
@@ -17,9 +17,6 @@
   let th = $state(0);
   let tableEl: HTMLDivElement | undefined;
   const L = $derived(tw > 0 && th > 0 ? layout(tw, th, bd.cols, bd.down) : null);
-
-  const suitOf = (c: number) => (c / 13) | 0;
-  const rankOf = (c: number) => c % 13;
 
   // Transient, per-board feedback. Each remembers the board object it belongs to, so any later change of
   // the board (a move, an undo, a sync from another device) retires it without bookkeeping.
@@ -402,7 +399,8 @@
   <div class="top">
     <div class="found" role="img" aria-label="{bd.found.length} of 8 runs complete" data-testid="spider-found">
       {#each Array.from({ length: 8 }, (_, i) => i) as i (i)}
-        {@const s = bd.found[i]}
+        {@const run = bd.found[i]}
+        {@const s = run ? suitOf(run[0] as number) : undefined}
         <span class="pip s{s ?? ''}" class:on={s !== undefined} class:pop={flashNow !== null && i === bd.found.length - 1}>{s !== undefined ? GLYPHS[s] : ''}</span>
       {/each}
     </div>

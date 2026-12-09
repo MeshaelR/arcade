@@ -11,6 +11,7 @@ describe('generate', () => {
   it.each(VARIANTS)('%s: same seed gives a deep-equal puzzle, and 1000 puzzles are all valid', (v) => {
     const suits = SUITS[v]!;
     const want = deck(suits).slice().sort((a, b) => a - b);
+    expect(new Set(want).size).toBe(104);
     const list = new Set(LISTS[v]!.seeds);
     for (const seed of [...seeds(990), 10000, 99999, 0, 1, 4294967295, 20261208, 48213, 73, 5]) {
       const a = logic.generate(seed, v);
@@ -33,18 +34,20 @@ describe('generate', () => {
     expect(logic.generate(12345, 'nope').variant).toBe('s2');
   });
 
-  it('pinned to genVersion 1: these seeds always deal these tableaux', () => {
-    expect(logic.genVersion).toBe(1);
-    const fp = (seed: number, v: string) => {
+  it('pinned to genVersion 2: these seeds always deal these tableaux, and by value the same ones as before identities', () => {
+    expect(logic.genVersion).toBe(2);
+    const fp = (seed: number, v: string, ids: boolean) => {
       const p = logic.generate(seed, v);
-      return hashSeed(JSON.stringify([p.deal, p.cols, p.stock]));
+      const f = (x: number) => (ids ? x : x % 52);
+      return hashSeed(JSON.stringify([p.deal, p.cols.map((c) => c.map(f)), p.stock.map(f)]));
     };
-    const got = {
-      s1: [12345, 48213, 77777].map((s) => fp(s, 's1')),
-      s2: [12345, 48213, 77777].map((s) => fp(s, 's2')),
-      s4: [12345, 48213, 77777].map((s) => fp(s, 's4')),
-    };
-    expect(got).toEqual(PINNED);
+    const of = (ids: boolean) => ({
+      s1: [12345, 48213, 77777].map((s) => fp(s, 's1', ids)),
+      s2: [12345, 48213, 77777].map((s) => fp(s, 's2', ids)),
+      s4: [12345, 48213, 77777].map((s) => fp(s, 's4', ids)),
+    });
+    expect(of(false)).toEqual(PINNED_VALUES); // the fingerprints genVersion 1 had: no deal changed
+    expect(of(true)).toEqual(PINNED_IDS);
   });
 });
 
@@ -71,7 +74,7 @@ describe('state', () => {
     expect(logic.isComplete(p, s)).toBe(false);
     expect(logic.score(p, s)).toEqual({ solved: false, moves: 0, hints: 0 });
     expect(logic.summary?.(p, s)).toBe('0/8');
-    expect(cardCounts(s, p.stock).every((n, i) => n === cardCounts(logic.initialState(p), p.stock)[i])).toBe(true);
+    expect(cardCounts(s, p.stock).size).toBe(104);
   });
 
   it('validate accepts its own state after a JSON round trip and rejects damaged saves', () => {
@@ -82,7 +85,7 @@ describe('state', () => {
     expect(logic.validate!(p, { ...back, stock: 9 })).toBe(false);
     expect(logic.validate!(p, { ...back, moves: -1 })).toBe(false);
     const dup = JSON.parse(JSON.stringify(s));
-    dup.cols[0][0] = (dup.cols[0][0] + 1) % 26;
+    dup.cols[0][0] = dup.cols[0][1];
     expect(logic.validate!(p, dup)).toBe(false); // a card duplicated, another missing
     expect(logic.validate!(p, { ...back, undo: [[7, 1]] })).toBe(false);
     expect(logic.validate!(p, { ...back, down: back.down.map(() => 99) })).toBe(false);
@@ -98,10 +101,16 @@ describe('state', () => {
   });
 });
 
-// Fingerprints of generate() output at genVersion 1. If this fails, the list, the shuffle or the layout changed:
+// Fingerprints of generate() output. If this fails, the list, the shuffle or the layout changed:
 // bump genVersion in index.ts (saved games of the old deal are then discarded) and re-pin.
-const PINNED = {
+// By value these are exactly the genVersion 1 pins.
+const PINNED_VALUES = {
   s1: [962702446, 2263745976, 3193040630],
   s2: [97631848, 1058578885, 1119241945],
   s4: [3037686715, 2039319808, 3028071886],
+};
+const PINNED_IDS = {
+  s1: [3325772218, 2000340206, 245980916],
+  s2: [4234244362, 695129613, 4103191951],
+  s4: [579154209, 696537856, 1086322814],
 };

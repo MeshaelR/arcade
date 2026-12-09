@@ -3,11 +3,15 @@ import { COLS, DEALS } from './rules';
 
 export type Suits = 1 | 2 | 4;
 
-/** The 104 cards of a variant in a fixed order (before shuffling). */
+/**
+ * The 104 cards of a variant in a fixed order (before shuffling), as card codes (copy * 52 + suit * 13 +
+ * rank). The order is the old value-only deck's, so every seed deals the same deal by value; the copy index
+ * only gives each card its own identity.
+ */
 export function deck(suits: Suits): number[] {
   const out: number[] = [];
   const copies = 8 / suits;
-  for (let s = 0; s < suits; s++) for (let k = 0; k < copies; k++) for (let r = 0; r < 13; r++) out.push(s * 13 + r);
+  for (let s = 0; s < suits; s++) for (let k = 0; k < copies; k++) for (let r = 0; r < 13; r++) out.push(k * 52 + s * 13 + r);
   return out;
 }
 

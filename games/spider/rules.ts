@@ -1,8 +1,12 @@
 /**
  * Spider solitaire rules: pure, deterministic, no DOM. Shared by the game logic, the solver and the UI.
  *
- * A card is one integer: suit * 13 + rank, rank 0 = Ace .. 12 = King. A column lists its cards bottom
- * to top; the first `down[c]` of them are face down, the rest face up (the top card is always face up).
+ * A card is one integer, its CODE: copy * 52 + suit * 13 + rank, rank 0 = Ace .. 12 = King. `copy` tells
+ * apart the identical cards of a 1- or 2-suit deal, so each of the 104 cards has a stable identity the UI
+ * can follow. code % 52 is the card's VALUE (suit * 13 + rank); the rules only ever look at values, so a
+ * plain value (copy 0) is a valid code and every function here works on value boards and id boards alike.
+ * A column lists its cards bottom to top; the first `down[c]` of them are face down, the rest face up
+ * (the top card is always face up).
  */
 
 export const COLS = 10;
@@ -10,19 +14,29 @@ export const DEALS = 5;
 export const RUN = 13;
 export const UNDO_CAP = 200;
 
-export const suitOf = (c: number): number => (c / 13) | 0;
+/** Cards in one suit-and-rank set; code % VALUES is the card's value, code / VALUES its copy. */
+export const VALUES = 52;
+
+export const suitOf = (c: number): number => ((c % VALUES) / 13) | 0;
 export const rankOf = (c: number): number => c % 13;
 
-/** `under` may sit directly beneath `over` inside one movable run: same suit, one rank higher. */
-export const linked = (under: number, over: number): boolean => under === over + 1 && over % 13 !== 12;
+/**
+ * `under` may sit directly beneath `over` inside one movable run: same suit, one rank higher (compared by
+ * value). One modulo does it: codes stay under 8 * 52, so adding that keeps the difference positive (JS `%`
+ * keeps the sign), and the only false match, value 0 over value 51, has a King as `over`.
+ */
+export const linked = (under: number, over: number): boolean => (under - over + 8 * VALUES) % VALUES === 1 && over % 13 !== 12;
 
 export interface Board {
   cols: number[][];
   down: number[];
   /** Deals left in the stock (5 at the start, 10 cards each). */
   stock: number;
-  /** Suits of the K-to-A runs already taken off, in the order they were completed. */
-  found: number[];
+  /**
+   * The K-to-A runs already taken off, in the order they were completed. Each is its 13 card codes in
+   * column order (King first, Ace last), so the UI can fly those very cards and undo can put them back.
+   */
+  found: number[][];
 }
 
 export interface SpiderState extends Board {
@@ -33,7 +47,8 @@ export interface SpiderState extends Board {
    *   move: [0, from, count, to, flippedFrom, removed]
    *   deal: [1, ...removed]
    * "removed" is -1 or col * 8 + suit * 2 + flipped: a K-to-A run of that suit left that column, and
-   * flipped = 1 when the face-down card under it turned over.
+   * flipped = 1 when the face-down card under it turned over. (The run's cards themselves are not stored:
+   * they are the newest entry of `found`, which undo pops.)
    */
   undo: number[][];
 }
@@ -137,9 +152,9 @@ function removeRun(b: Board, col: number): number {
   if (n < RUN || n - RUN < (b.down[col] as number)) return -1;
   const ace = cards[n - 1] as number;
   if (rankOf(ace) !== 0) return -1;
-  for (let k = 1; k < RUN; k++) if (cards[n - 1 - k] !== ace + k) return -1;
-  cards.length = n - RUN;
-  b.found.push(suitOf(ace));
+  // 12 links from the Ace down to the King: same suit, ranks climbing one at a time
+  for (let k = 1; k < RUN; k++) if (!linked(cards[n - 1 - k] as number, cards[n - k] as number)) return -1;
+  b.found.push(cards.splice(n - RUN, RUN));
   let flipped = 0;
   if (cards.length > 0 && (b.down[col] as number) >= cards.length) {
     b.down[col] = cards.length - 1;
@@ -195,12 +210,11 @@ export function undoInPlace(b: Board, entry: readonly number[]): void {
 
 function reinstate(b: Board, code: number): void {
   const col = (code / 8) | 0;
-  const suit = (code % 8) >> 1;
   const flipped = code & 1;
   const cards = b.cols[col] as number[];
   if (flipped) b.down[col] = (b.down[col] as number) + 1;
-  for (let k = RUN - 1; k >= 0; k--) cards.push(suit * 13 + k);
-  b.found.pop();
+  // the same cards, in the same order, that left
+  for (const c of b.found.pop() as number[]) cards.push(c);
 }
 
 /** The columns an undo entry touches (for copy-on-write). */
@@ -265,11 +279,75 @@ export function isWon(s: Board): boolean {
   return s.found.length === 8;
 }
 
-/** All cards still in play plus the runs taken off: must always equal the dealt deck. */
-export function cardCounts(b: Board, stockCards: readonly number[]): number[] {
-  const counts = new Array<number>(52).fill(0);
-  for (const col of b.cols) for (const c of col) counts[c] = (counts[c] as number) + 1;
-  for (let i = (DEALS - b.stock) * COLS; i < stockCards.length; i++) counts[stockCards[i] as number]!++;
-  for (const s of b.found) for (let k = 0; k < RUN; k++) counts[s * 13 + k]!++;
+/** How many times each card code occurs in play, in the undealt stock and in the runs taken off. */
+export function cardCounts(b: Board, stockCards: readonly number[]): Map<number, number> {
+  const counts = new Map<number, number>();
+  const add = (c: number): void => void counts.set(c, (counts.get(c) ?? 0) + 1);
+  for (const col of b.cols) col.forEach(add);
+  for (let i = (DEALS - b.stock) * COLS; i < stockCards.length; i++) add(stockCards[i] as number);
+  for (const run of b.found) run.forEach(add);
   return counts;
+}
+
+/** The same board with every card replaced by its value: what the solver searches on. Copies everything. */
+export function valueBoard(b: Board): Board {
+  return {
+    cols: b.cols.map((c) => c.map((x) => x % VALUES)),
+    down: b.down.slice(),
+    stock: b.stock,
+    found: b.found.map((r) => r.map((x) => x % VALUES)),
+  };
+}
+
+/** The deal put back to its start, as a new game would begin; the restart itself counts as a move. */
+export function restartState(puzzleCols: readonly (readonly number[])[], s: Pick<SpiderState, 'moves' | 'hints'>): SpiderState {
+  return { ...initialState(puzzleCols), moves: s.moves + 1, hints: s.hints };
+}
+
+/**
+ * False only when nothing can change the position: no run can legally move anywhere (moving a whole
+ * face-up column to an empty one does not count, `targets` already leaves it out) and no deal is possible.
+ */
+export function hasAnyMove(b: Board): boolean {
+  if (canDeal(b)) return true;
+  for (let c = 0; c < COLS; c++) {
+    const n = (b.cols[c] as number[]).length;
+    for (let i = b.down[c] as number; i < n; i++) if (targets(b, c, i).length > 0) return true;
+  }
+  return false;
+}
+
+/** Windows Spider's score: 500, less a point per move, plus 100 per completed run. Display only. */
+export const scoreOf = (s: Pick<SpiderState, 'moves' | 'found'>): number => 500 - s.moves + 100 * s.found.length;
+
+export interface MoveInfo {
+  /** A K-to-A run leaves the table with this action. */
+  completes: boolean;
+  /** Columns whose top face-down card turns over (a run leaving or a run being lifted can both do it). */
+  flips: number[];
+  /** For a deal: the 10 codes put down, by column. */
+  dealt?: number[];
+}
+
+/** What an action will do, for animation. Derived by playing it; null when it is illegal. Pure. */
+export function describeMove(stockCards: readonly number[], before: SpiderState, a: Action): MoveInfo | null {
+  const after = play(stockCards, before, a);
+  if (!after) return null;
+  const e = after.undo[after.undo.length - 1] as number[];
+  const flips: number[] = [];
+  let completes = false;
+  if (e[0] === 0) {
+    if (e[4]) flips.push(e[1] as number);
+    const rem = e[5] as number;
+    if (rem >= 0) {
+      completes = true;
+      if (rem & 1) flips.push(rem >> 3);
+    }
+    return { completes, flips };
+  }
+  for (let i = 1; i < e.length; i++) {
+    completes = true;
+    if ((e[i] as number) & 1) flips.push((e[i] as number) >> 3);
+  }
+  return { completes, flips, dealt: nextRow(stockCards, before.stock) };
 }

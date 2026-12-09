@@ -1,11 +1,16 @@
 /**
+ * Everything here searches on card VALUES (code % 52), never on identities: with identities the eight copies
+ * of a 1-suit card would hash as different cards and the transposition tables and the Hinter's remembered
+ * line would miss positions they should recognise. The public entry points (solveFrom, Hinter) normalise
+ * once; actions are positional, so they apply to an id board unchanged.
+ *
  * A perfect-information Spider player. It sees the face-down cards and the stock, so "winnable" means
  * "there is a winning line for someone who knew the order of every card" (the deals offered to players
  * come from the list of deals this solver won). Between two deals it explores the tableau best-first
  * with a hand-made evaluation; after each deal it keeps the K best boards. Deterministic: no clock,
  * no Math.random, so the same deal and tier always give the same answer.
  */
-import { COLS, canDeal, canMove, cloneBoard, dealInPlace, forkBoard, linked, moveInPlace, nextRow, rankOf, suitOf, targets } from './rules';
+import { COLS, VALUES, canDeal, canMove, cloneBoard, dealInPlace, forkBoard, linked, moveInPlace, nextRow, rankOf, suitOf, targets, valueBoard } from './rules';
 import type { Action, Board } from './rules';
 
 /** Packed action: -1 = deal, else (from * 128 + idx) * 10 + to. */
@@ -175,7 +180,8 @@ interface SNode {
 
 /** Search for a winning line from `start` (a board whose top cards are all face up). */
 export function solveFrom(start: Board, stockCards: readonly number[], tier: Tier): SolveResult | null {
-  const nodes: SNode[] = [{ board: cloneBoard(start), parent: -1, code: 0 }];
+  const nodes: SNode[] = [{ board: valueBoard(start), parent: -1, code: 0 }];
+  stockCards = stockCards.map((c) => c % VALUES);
   const add = (board: Board, parent: number, code: Code): number => nodes.push({ board, parent, code }) - 1;
   const path = (id: number, last: Code): Action[] => {
     const out: Action[] = [unpack(last)];
@@ -274,7 +280,7 @@ export function applyAction(b: Board, a: Action, stockCards: readonly number[]):
 
 /** Exact identity of a board (column order matters here: the player sees the columns). */
 export function boardKey(b: Board): string {
-  return `${b.cols.map((c) => c.join(',')).join('|')}/${b.down.join(',')}/${b.stock}/${b.found.length}`;
+  return `${b.cols.map((c) => c.map((x) => x % VALUES).join(',')).join('|')}/${b.down.join(',')}/${b.stock}/${b.found.length}`;
 }
 
 /** Search effort a hint may spend on a winning line before settling for a single good-looking step. */
@@ -290,7 +296,11 @@ export class Hinter {
   private line: { keys: string[]; actions: Action[] } | null = null;
   private readonly seen = new Set<string>();
 
-  constructor(private readonly stockCards: readonly number[]) {}
+  private readonly stockCards: readonly number[];
+
+  constructor(stockCards: readonly number[]) {
+    this.stockCards = stockCards.map((c) => c % VALUES);
+  }
 
   /** Forget everything (a new deal of the cards, or the player wants a fresh start). */
   reset(): void {
@@ -298,7 +308,8 @@ export class Hinter {
     this.seen.clear();
   }
 
-  next(b: Board): Action | null {
+  next(board: Board): Action | null {
+    const b = valueBoard(board);
     const key = boardKey(b);
     this.seen.add(key);
     const onLine = this.line ? this.line.keys.indexOf(key) : -1;
