@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { dealFrom } from '../../../../games/klondike/deal';
 import { initialKState, options } from '../../../../games/klondike/rules';
 import type { KState } from '../../../../games/klondike/rules';
-import { pickZone } from '../../lib/cards/geometry';
+import { MAX_CW, indexBand, pickZone } from '../../lib/cards/geometry';
 import { cardViews, dropZones, geometry, landing, slotViews, steps } from './layout';
 import type { Geo } from './layout';
 
@@ -15,6 +15,11 @@ const TABLES: [string, number, number][] = [
   ['desktop 1920x900', 1920, 900],
   ['landscape 780x346', 780, 346],
   ['landscape 700x330 (small phone)', 700, 330],
+  ['laptop 1366x657', 1366, 657],
+  ['tablet 1024x768', 1024, 768],
+  ['full HD 1920x950', 1920, 950],
+  ['small window 520x317', 520, 317],
+  ['tiny window 300x220', 300, 220],
 ];
 
 /** The worst realistic column: 6 face down and a king-to-ace run of 13 face up. */
@@ -32,7 +37,7 @@ function busy(): KState {
 const inside = (g: Geo, x: number, y: number) => x >= -0.5 && y >= -0.5 && x + g.cw <= g.w + 0.5 && y + g.ch <= g.h + 0.5;
 
 describe('klondike layout', () => {
-  it.each(TABLES)('%s: every card is inside the table, with a readable strip when fanned', (_n, w, h) => {
+  it.each(TABLES)('%s: every card is inside the table, even the last one of the tallest column', (_n, w, h) => {
     const g = geometry(w, h);
     for (const state of [tall(), busy(), initialKState(dealFrom(3, 1))]) {
       const v = cardViews(state, 3, g);
@@ -43,17 +48,22 @@ describe('klondike layout', () => {
         expect(c.z).toBeLessThan(1000);
       }
     }
-    // the tallest column: the face-up strips stay at 14 px or more, and the last card ends inside the table
     const pos = cardViews(tall(), 1, g);
-    for (let i = 7; i < 18; i++) expect(pos[i + 1]!.y - pos[i]!.y, `strip ${i}`).toBeGreaterThanOrEqual(14 - 0.01);
     expect(pos[18]!.y + g.ch).toBeLessThanOrEqual(g.bottom + 0.5);
     // a fresh deal does not compress at all
     const fresh = cardViews(initialKState(dealFrom(7, 1)), 1, g);
     const c6 = fresh.filter((c) => c.pile === 't6').sort((a, b) => a.idx - b.idx);
-    expect(c6[1]!.y - c6[0]!.y).toBeCloseTo(g.fd, 5);
+    expect(c6[1]!.y - c6[0]!.y).toBe(steps(g, 6, 1).fd);
   });
 
-  it.each(TABLES)('%s: the piles do not overlap one another (foundations may overlap in the side layout)', (_n, w, h) => {
+  it.each(TABLES.filter(([, w, h]) => w >= 360 && h >= 317))('%s: the tallest column (6 down, 13 up) shows every index whole: the face-up step is at least the index band', (_n, w, h) => {
+    const g = geometry(w, h);
+    const pos = cardViews(tall(), 1, g);
+    for (let i = 6; i < 18; i++) expect(pos[i + 1]!.y - pos[i]!.y, `strip ${i}`).toBeGreaterThanOrEqual(indexBand(g.cw));
+    for (let i = 0; i < 6; i++) expect(pos[i + 1]!.y - pos[i]!.y, `down strip ${i}`).toBeGreaterThanOrEqual(4);
+  });
+
+  it.each(TABLES)('%s: the piles do not overlap one another', (_n, w, h) => {
     const g = geometry(w, h);
     type R = { name: string; x: number; y: number; w: number; h: number };
     const rects: R[] = [{ name: 'stock', x: g.stock.x, y: g.stock.y, w: g.cw, h: g.ch }];
@@ -65,7 +75,6 @@ describe('klondike layout', () => {
       for (let j = i + 1; j < rects.length; j++) {
         const a = rects[i]!;
         const b = rects[j]!;
-        if (a.name.startsWith('found') && b.name.startsWith('found') && g.mode === 'side') continue;
         expect(hit(a, b), `${a.name} and ${b.name}`).toBe(false);
       }
     }
@@ -73,25 +82,78 @@ describe('klondike layout', () => {
     if (g.mode === 'classic') expect(g.tabY).toBeGreaterThan(g.stock.y + g.ch);
   });
 
-  it('phone upright and desktop use the classic layout, anchored to the top; a phone on its side puts the piles in columns', () => {
-    for (const [w, h] of [[360, 560], [390, 650], [1280, 700]] as const) {
+  it('only a short, wide table (a phone on its side) gets the side arrangement; laptops, tablets and squat windows stay classic', () => {
+    for (const [w, h] of [[360, 560], [390, 650], [1280, 700], [1366, 657], [1536, 730], [1024, 768], [1180, 820], [1280, 560], [1280, 480]] as const) {
       const g = geometry(w, h);
-      expect(g.mode).toBe('classic');
+      expect(g.mode, `${w}x${h}`).toBe('classic');
       expect(g.stock.y).toBe(g.pad); // no slack pushed above the top row
     }
-    const side = geometry(780, 346);
-    expect(side.mode).toBe('side');
-    expect(side.stock.x).toBeLessThan(side.col[0]!);
-    expect(side.found[0]!.x).toBeGreaterThan(side.col[6]!);
-    expect(side.tabY).toBe(side.pad);
-    expect(side.cw).toBeGreaterThanOrEqual(44);
-    expect(side.waste.y).toBeGreaterThan(side.stock.y + side.ch - 1);
+    for (const [w, h] of [[780, 346], [700, 330], [932, 380], [568, 300], [844, 350]] as const) {
+      const g = geometry(w, h);
+      expect(g.mode, `${w}x${h}`).toBe('side');
+      expect(g.stock.x).toBeLessThan(g.col[0]!);
+      expect(g.found[0]!.x).toBeGreaterThan(g.col[6]!);
+      expect(g.tabY).toBe(g.pad);
+      expect(g.waste.y).toBeGreaterThan(g.stock.y + g.ch - 1);
+    }
+    expect(geometry(780, 346).cw).toBeGreaterThanOrEqual(44);
   });
 
-  it('cards are as large as fit: about 120 px on a desktop, never more', () => {
-    expect(geometry(1280, 700).cw).toBe(120);
-    expect(geometry(1920, 1000).cw).toBe(120);
-    expect(geometry(390, 650).cw).toBeGreaterThanOrEqual(48);
+  it('card sizes follow the readable-column rule: the reference column fits with its index band showing', () => {
+    // widths agreed with the engine (geometry.test.ts): 390x690 -> 50, 1280x640 -> 88, 1920x900 -> 141, 780x346 side -> 61, 1024x600 -> 82
+    expect(geometry(390, 690).cw).toBe(50);
+    expect(geometry(1280, 640).cw).toBe(88);
+    expect(geometry(1920, 900).cw).toBe(141);
+    expect(geometry(780, 346).cw).toBe(61);
+    expect(geometry(1024, 600).cw).toBe(82);
+  });
+
+  it('cards keep growing with a big window, up to MAX_CW', () => {
+    expect(geometry(1920, 1000).cw).toBe(MAX_CW);
+    expect(geometry(3000, 1600).cw).toBe(MAX_CW);
+    expect(geometry(1280, 800).cw).toBeGreaterThan(110);
+    expect(geometry(1280, 800).cw).toBeLessThan(MAX_CW);
+  });
+
+  it('on a tall phone the face-up fan opens up, to at most half a card, while the reference column still fits', () => {
+    const g = geometry(390, 690);
+    expect(g.fuOpen).toBeGreaterThan(indexBand(g.cw) * 1.3);
+    expect(g.fuOpen).toBeLessThanOrEqual(Math.round(g.ch * 0.5));
+    const s6 = steps(g, 6, 13);
+    expect(s6.fu).toBe(g.fuOpen);
+    expect(6 * s6.fd + 12 * s6.fu + g.ch).toBeLessThanOrEqual(g.bottom - g.tabY);
+    expect(steps(g, 0, 3).fu).toBe(g.fuOpen);
+    // no room to spare on a height-bound window: the fan does not pretend
+    const d = geometry(1280, 640);
+    const sd = steps(d, 6, 13);
+    expect(6 * sd.fd + 12 * sd.fu + d.ch).toBeLessThanOrEqual(d.bottom - d.tabY);
+  });
+
+  it('the bottom safe-area inset moves the foot of a phone on its side up, and does nothing to the classic table', () => {
+    const plain = geometry(844, 390);
+    const inset = geometry(844, 390, 21);
+    expect(plain.mode).toBe('side');
+    expect(inset.bottom).toBe(plain.bottom - 21);
+    const pos = cardViews(tall(), 1, inset);
+    expect(pos[18]!.y + inset.ch).toBeLessThanOrEqual(390 - 21);
+    for (const f of inset.found) expect(f.y + inset.ch).toBeLessThanOrEqual(390 - 21);
+    expect(geometry(390, 690, 34).bottom).toBe(geometry(390, 690).bottom);
+  });
+
+  it('side arrangement: the draw-3 waste fans by the index height so the suit shows, and four foundations never overlap', () => {
+    for (const [w, h] of [[780, 346], [568, 300], [844, 390], [520, 317]] as const) {
+      const g = geometry(w, h);
+      expect(g.wasteStep.x).toBe(0);
+      expect(g.wasteStep.y).toBeGreaterThanOrEqual(indexBand(g.cw));
+      expect(g.waste.y + 2 * g.wasteStep.y + g.ch).toBeLessThanOrEqual(g.h);
+      const f = g.found;
+      for (let i = 0; i < 4; i++) {
+        for (let j = i + 1; j < 4; j++) {
+          const apart = Math.abs(f[i]!.x - f[j]!.x) >= g.cw || Math.abs(f[i]!.y - f[j]!.y) >= g.ch;
+          expect(apart, `${w}x${h} foundations ${i} and ${j}`).toBe(true);
+        }
+      }
+    }
   });
 
   it('the grid is centred', () => {
@@ -111,14 +173,21 @@ describe('klondike layout', () => {
     expect(new Set(s.waste.map((i) => cardViews(s, 1, g)[i]!.x)).size).toBe(1);
   });
 
-  it('a column compresses its fan as it grows, down to the minimum and no further', () => {
-    const g0 = geometry(360, 450);
-    const g = { ...g0, bottom: g0.tabY + g0.ch + 200 }; // a table that is short for the worst column
+  it('a column compresses its fan as it grows, readable first; on a table too small for that it still ends inside', () => {
+    const g = geometry(390, 690);
     const roomy = steps(g, 1, 3);
-    expect(roomy.fu).toBe(g.fu);
-    const crowded = steps(g, 6, 13);
-    expect(crowded.fu).toBeLessThan(g.fu);
-    expect(crowded.fu).toBeGreaterThanOrEqual(g.fuMin);
+    expect(roomy.fu).toBe(g.fuOpen);
+    const squeezed = { ...g, bottom: g.tabY + g.ch + 150 }; // short for the worst column
+    const crowded = steps(squeezed, 6, 13);
+    expect(crowded.fu).toBeLessThan(g.fuOpen);
+    expect(crowded.fu).toBeGreaterThanOrEqual(10);
+    expect(6 * crowded.fd + 12 * crowded.fu + g.ch).toBeLessThanOrEqual(150 + g.ch);
+    // nothing readable fits: the steps go below the floors rather than let the column run off the table
+    const tiny = { ...g, bottom: g.tabY + g.ch + 60 };
+    const last = steps(tiny, 6, 13);
+    expect(last.fu).toBeLessThan(10);
+    expect(6 * last.fd + 12 * last.fu + g.ch).toBeLessThanOrEqual(60 + g.ch);
+    expect(last.fu).toBeGreaterThanOrEqual(2);
   });
 
   it('slots: seven places for the columns, four foundations, one stock', () => {

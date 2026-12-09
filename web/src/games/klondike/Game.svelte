@@ -1,19 +1,20 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import type { GameProps } from '../../../../games/core/types';
-  import { HintPlanner } from '../../../../games/klondike/hint';
   import type { HintTarget } from '../../../../games/klondike/hint';
   import { restartState } from '../../../../games/klondike/restart';
   import { K, allFaceUp, cardOf, isWon, mv, mvA, mvB, mvFlip, mvKind, mvN, options, play, suitOf, undoLast } from '../../../../games/klondike/rules';
   import type { KPuzzle, KState, Option, Source } from '../../../../games/klondike/rules';
-  import { solve } from '../../../../games/klondike/solver';
   import Sheet from '../../components/Sheet.svelte';
   import CardTable from '../../lib/cards/CardTable.svelte';
+  import { FLIGHT_MS } from '../../lib/cards/geometry';
   import type { CardView, DropZone, SlotView } from '../../lib/cards/types';
   import { play as sfx, unlockSound } from '../../lib/sound';
   import { toast } from '../../lib/toast.svelte';
   import { ui } from '../../lib/ui.svelte';
   import { cardViews, colOf, dropZones, geometry, slotViews } from './layout';
+  import { createSolver } from './solverClient';
+  import { drawLockMs, flippedCards, preferHint, tooFresh } from './taps';
 
   let { puzzle, state: gs, update, ctx }: GameProps<KPuzzle, KState> = $props();
 
@@ -22,18 +23,22 @@
   // ---- geometry -----------------------------------------------------------------------------------------
   let tw = $state(0);
   let th = $state(0);
-  const geo = $derived(tw > 0 && th > 0 ? geometry(tw, th) : null);
+  /** The bottom safe-area inset in px, measured from a probe: the table of a phone on its side reaches the home indicator. */
+  let inset = $state(0);
+  const geo = $derived(tw > 0 && th > 0 ? geometry(tw, th, inset) : null);
   /** A new table size (a resize, a turn of the phone) moves everything at once instead of gliding. */
-  const geoKey = $derived(`${tw}x${th}`);
+  const geoKey = $derived(`${tw}x${th}x${inset}`);
   let table = $state<ReturnType<typeof CardTable>>();
 
   // ---- feedback state -----------------------------------------------------------------------------------
   /** A fresh deal waits at the stock for one frame, then flies out to the columns. */
   let intro = $state(untrack(() => gs.moves === 0 && !ctx.done));
   let busy = $state(false);
+  /** The solver is working on a Hint. */
+  let hintBusy = $state(false);
   let restartOpen = $state(false);
   let hint = $state.raw<(HintTarget & { at: number }) | null>(null);
-  /** Per-card start delays of the move just made (a stock draw, a deal): consumed by the next render only. */
+  /** Per-card start delays of the move just made (a stock draw, a deal). The table applies them to that render's moves only. */
   let delays = $state.raw<Map<number, number>>(new Map());
   const hintOn = $derived(hint !== null && hint.at === gs.moves);
   const locked = $derived(ctx.done || busy || intro);
@@ -79,7 +84,9 @@
 
   // ---- the deal-in, the warm-up -------------------------------------------------------------------------
   let destroyed = false;
-  const planner = new HintPlanner();
+  /** The solver lives in a Web Worker (or, where one cannot start, on the main thread after a busy state). */
+  const solver = createSolver();
+  const snap = (): KState => $state.snapshot(gs) as KState;
   let dealScheduled = false;
   let frames: number[] = [];
 
@@ -104,12 +111,14 @@
   });
 
   onMount(() => {
-    // solve once while the player is looking at the deal, so the first Hint answers at once
+    // solve once while the player is looking at the deal, so the first Hint answers at once (only off the main thread:
+    // without a worker the same solve would freeze the first drag)
     const warm = setTimeout(() => {
-      if (!ctx.done && !destroyed) planner.hint(gs, draw);
-    }, 1800);
+      if (!ctx.done && !destroyed && solver.mode === 'worker') solver.warm(snap(), draw);
+    }, 800);
     return () => {
       destroyed = true;
+      solver.dispose();
       clearTimeout(warm);
       for (const f of frames) cancelAnimationFrame(f);
     };
@@ -156,6 +165,8 @@
 
   /** Every state change goes through here: the table animates whatever changed, we add the sound and the feel. */
   function commit(prev: KState, next: KState, how: 'play' | 'undo' | 'restart' = 'play', h: 'tap' | 'ok' = 'tap'): void {
+    const now = performance.now();
+    for (const c of flippedCards(prev.down, next.down, next.tab)) upAt.set(c, now);
     delays = how === 'play' ? staggerFor(prev, next) : how === 'restart' ? restartDelays(next) : new Map();
     ctx.haptic(h);
     cue(next, how);
@@ -190,6 +201,11 @@
   /** The last tap's move, kept so that tapping the same card again swaps it for the next destination. */
   let lastTap: { card: number; prev: KState; opts: Option[]; i: number; expect: number } | null = null;
   let tipShown = false;
+  /** When each card of a column last turned face up: a tap on it right then is the tail of a double tap. */
+  const upAt = new Map<number, number>();
+  /** Stock taps are ignored until this time (the previous draw is still flying). */
+  let drawLockedUntil = 0;
+  const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function srcOf(id: number): Source | null {
     const v = base[id];
@@ -216,7 +232,8 @@
       }
     }
     if (src.k === 'f') return; // taking a card back off a foundation is a drag, never an accident
-    const opts = options(gs, src);
+    // the card Hint points at plays the hinted move, whatever the solver's other favourite would be
+    const opts = preferHint(options(gs, src), hintOn && hint && !hint.stock && hint.card === card ? hint.move : null);
     const next = opts.length ? play(gs, opts[0]!.move, draw) : null;
     if (!next) {
       reject(ids);
@@ -231,7 +248,7 @@
   }
 
   function doDraw(): void {
-    if (locked) return;
+    if (locked || performance.now() < drawLockedUntil) return;
     const m = gs.stock.length > 0 ? mv(K.DRAW) : mv(K.RECYCLE);
     const next = play(gs, m, draw);
     lastTap = null;
@@ -240,6 +257,9 @@
       return;
     }
     commit(gs, next);
+    let stagger = 0;
+    for (const d of delays.values()) stagger = Math.max(stagger, d);
+    drawLockedUntil = performance.now() + drawLockMs(stagger, FLIGHT_MS, reducedMotion());
   }
 
   function doUndo(): void {
@@ -249,20 +269,29 @@
     if (next) commit(gs, next, 'undo');
   }
 
-  function doHint(): void {
-    if (locked) return;
+  async function doHint(): Promise<void> {
+    if (locked || hintBusy) return;
     if (hintOn) {
       ctx.haptic('tap');
       return;
     }
-    const h = planner.hint(gs, draw);
+    const at = gs.moves;
+    hintBusy = true;
+    let h: HintTarget | null = null;
+    try {
+      h = await solver.hint(snap(), draw);
+    } finally {
+      hintBusy = false;
+    }
+    // the player moved (or left) while the solver was thinking: its answer is about another table
+    if (destroyed || ctx.done || gs.moves !== at) return;
     if (!h) {
       toast('No useful move. Try Undo.');
       ctx.haptic('err');
       return;
     }
     ctx.hint();
-    hint = { ...h, at: gs.moves };
+    hint = { ...h, at };
     update({ ...gs, hints: gs.hints + 1 });
   }
 
@@ -284,13 +313,28 @@
       finishPlan = null;
       return;
     }
-    const t = setTimeout(() => {
-      const r = solve(s, draw, 30000);
-      finishPlan = r.won && !destroyed ? { moves: s.moves, plan: r.plan } : null;
+    let live = true;
+    const t = setTimeout(async () => {
+      const r = await solver.plan($state.snapshot(s) as KState, draw);
+      if (live && !destroyed) finishPlan = r.won ? { moves: s.moves, plan: r.plan } : null;
     }, 60);
-    return () => clearTimeout(t);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
   });
   const canFinish = $derived(!!finishPlan && finishPlan.moves === gs.moves && !locked);
+  /**
+   * The big Auto-finish button floats over the foot of the table, and only where it covers no card: a table whose columns
+   * run down to the bottom (a phone on its side) keeps just the button in the bar.
+   */
+  const FLOAT_ROOM = 52 + 8 + 6;
+  const showFloat = $derived.by(() => {
+    if (!canFinish || !geo) return false;
+    let lowest = 0;
+    for (const c of base) if (c) lowest = Math.max(lowest, c.y + geo.ch);
+    return th - lowest >= FLOAT_ROOM;
+  });
 
   async function doFinish(): Promise<void> {
     if (!canFinish || !finishPlan) return;
@@ -333,6 +377,7 @@
     const v = base[id];
     if (!v || locked) return;
     if (v.pile === 'stock') return doDraw();
+    if (tooFresh(upAt.get(id), performance.now())) return; // the second tap of a double tap: the card has not been seen yet
     const src = srcOf(id);
     if (src) tapSource(src);
     else if (v.pile === 'waste') reject([id]); // a card under the top of a fanned waste
@@ -367,15 +412,14 @@
     else if (k === 'f') void doFinish();
     else if (k === 'd' || (k === ' ' && tag !== 'BUTTON')) {
       e.preventDefault();
-      doDraw();
+      if (!e.repeat) doDraw();
     } else if (k === 'w') tapSource({ k: 'w' });
-    else return;
-    (e.target as HTMLElement | null)?.blur?.();
   }
 
   // ---- view helpers -------------------------------------------------------------------------------------
   const nStock = $derived(gs.stock.length);
   const nWaste = $derived(gs.waste.length);
+  const drawLabel = $derived(nStock > 0 ? `Draw from the stock, ${nStock} left` : nWaste > 0 ? 'Turn the waste over' : 'The stock is empty');
 </script>
 
 <svelte:window onkeydown={key} />
@@ -401,24 +445,41 @@
       testid="kl-board"
       label="Klondike table"
     />
-    {#if canFinish}
+    {#if geo}
+      <!-- the stock as a control for keyboard and screen-reader users: it sits over the pile, takes no pointer (the table
+           handles those) and answers Enter, Space and a screen reader's activate -->
+      <button
+        type="button"
+        class="stock-btn"
+        style:left="{geo.stock.x}px"
+        style:top="{geo.stock.y}px"
+        style:width="{geo.cw}px"
+        style:height="{geo.ch}px"
+        aria-label={drawLabel}
+        aria-disabled={locked || nStock + nWaste === 0}
+        onclick={doDraw}
+        data-testid="kl-draw"
+      ></button>
+    {/if}
+    {#if showFloat}
       <button type="button" class="float-finish" onclick={doFinish} data-testid="kl-autofinish">Auto-finish</button>
     {/if}
+    <div class="inset-probe" aria-hidden="true" bind:clientHeight={inset}></div>
   </div>
 
   <div class="panel">
     <div class="status" aria-live="polite">
       <span class="win">✓ Every deal is winnable</span>
       <span class="count-moves" data-testid="kl-status">
-        <span class="part">{nStock + nWaste === 0 ? 'Stock empty' : `Stock ${nStock} · Waste ${nWaste}`}</span><span class="dot">&nbsp;·&nbsp;</span><span class="part"><span data-testid="kl-moves">{gs.moves}</span> {gs.moves === 1 ? 'move' : 'moves'}</span>
+        {#if nStock + nWaste === 0}<span class="part">Stock empty</span>{:else}<span class="part">Stock {nStock}</span><span class="dot">&nbsp;·&nbsp;</span><span class="part">Waste {nWaste}</span>{/if}<span class="dot">&nbsp;·&nbsp;</span><span class="part"><span data-testid="kl-moves">{gs.moves}</span> {gs.moves === 1 ? 'move' : 'moves'}</span>
       </span>
     </div>
     <div class="bar">
-      <button type="button" class="act" onclick={doUndo} disabled={locked || gs.undo.length === 0} data-testid="kl-undo" title="Undo (U)"><span class="ic">↶</span><span class="lb">Undo</span></button>
-      <button type="button" class="act" onclick={doHint} disabled={locked} data-testid="kl-hint" title="Hint (H)"><span class="ic">💡</span><span class="lb">Hint</span></button>
-      <button type="button" class="act" onclick={() => (restartOpen = true)} disabled={locked || gs.undo.length === 0} data-testid="kl-restart" title="Restart this deal"><span class="ic">⟲</span><span class="lb">Restart</span></button>
+      <button type="button" class="act" onclick={doUndo} disabled={locked || gs.undo.length === 0} data-testid="kl-undo" title="Undo (U)"><span class="ic" aria-hidden="true">↶</span><span class="lb">Undo</span></button>
+      <button type="button" class="act" class:busy={hintBusy} onclick={doHint} disabled={locked} aria-busy={hintBusy} data-testid="kl-hint" title="Hint (H)"><span class="ic" aria-hidden="true">💡</span><span class="lb">Hint</span></button>
+      <button type="button" class="act" onclick={() => (restartOpen = true)} disabled={locked || gs.undo.length === 0} data-testid="kl-restart" title="Restart this deal"><span class="ic" aria-hidden="true">⟲</span><span class="lb">Restart</span></button>
       {#if canFinish}
-        <button type="button" class="act fin" onclick={doFinish} data-testid="kl-finish" title="Auto-finish (F)"><span class="ic">✓</span><span class="lb">Auto-finish</span></button>
+        <button type="button" class="act fin" onclick={doFinish} data-testid="kl-finish" title="Auto-finish (F)"><span class="ic" aria-hidden="true">✓</span><span class="lb">Auto-finish</span></button>
       {/if}
     </div>
   </div>
@@ -495,10 +556,40 @@
     border-color: var(--accent);
     color: var(--accent-ink);
   }
+  .stock-btn {
+    position: absolute;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    pointer-events: none;
+    z-index: 3000;
+  }
+  .stock-btn:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .inset-probe {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1px;
+    height: var(--sab, 0px); /* its own height, so the resize observer sees the inset change when the phone turns */
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .act.busy {
+    animation: think 0.9s ease-in-out infinite;
+  }
+  @keyframes think {
+    50% {
+      opacity: 0.55;
+    }
+  }
   .float-finish {
     position: absolute;
     left: 50%;
-    bottom: 6%;
+    bottom: 8px;
     transform: translateX(-50%);
     z-index: 4000;
     min-height: 52px;
@@ -584,12 +675,10 @@
     .act .ic {
       font-size: 1.15rem;
     }
-    .float-finish {
-      bottom: 8px;
-    }
   }
   @media (prefers-reduced-motion: reduce) {
-    .float-finish {
+    .float-finish,
+    .act.busy {
       animation: none;
     }
   }

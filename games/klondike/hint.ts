@@ -89,6 +89,8 @@ export function findHint(s: KState, draw: number, budget = SCAN_BUDGET): HintTar
 /** The table without move counters or undo list: two positions with the same signature are the same position. */
 export const signature = (s: KState): string => `${s.tab.map((c) => c.join(',')).join('|')}/${s.down.join('')}/${s.found.join(',')}/${s.stock.join(',')}/${s.waste.join(',')}`;
 
+const LOST_CAP = 200;
+
 /**
  * Hints that stay consistent: the solver's winning line is kept and followed for as long as the player stays
  * on it (or returns to it), and the solver runs again only when they leave it.
@@ -96,11 +98,22 @@ export const signature = (s: KState): string => `${s.tab.map((c) => c.join(','))
 export class HintPlanner {
   private plan: number[] = [];
   private at = new Map<string, number>();
+  /** Positions the solver searched without finding a win, with the budget it spent: asking again would burn it all again. */
+  private lost = new Map<string, number>();
 
   hint(s: KState, draw: number, budget = SCAN_BUDGET): HintTarget | null {
-    let i = this.at.get(signature(s));
+    const sig = signature(s);
+    let i = this.at.get(sig);
     if (i === undefined || i >= this.plan.length) {
+      if ((this.lost.get(sig) ?? -1) >= budget) {
+        const m = rough(s, draw);
+        return m === null ? null : describe(s, m);
+      }
       const r = solve(s, draw, budget);
+      if (!r.won) {
+        if (this.lost.size >= LOST_CAP) this.lost.clear();
+        this.lost.set(sig, budget);
+      }
       this.plan = r.won ? r.plan : [];
       this.at = new Map();
       let cur: KState | null = s;

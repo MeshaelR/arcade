@@ -1,7 +1,7 @@
 import { expect, test } from './fixtures';
 import type { Page } from '@playwright/test';
 import logic from '../games/klondike/index';
-import { SEED, seedWithColumnMove, settled, solutionFor, sourceOfMove } from './cards';
+import { SEED, arrived, seedWithColumnMove, settled, solutionFor, sourceOfMove } from './cards';
 import { createProfile, uniqueName } from './helpers';
 import { sourceCard } from '../games/klondike/rules';
 
@@ -41,6 +41,7 @@ test('a thumb that slides 7 to 8 px on the stock still draws', async ({ page }) 
   const c = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
   await finger(page, c, { x: c.x + 5, y: c.y + 6 }); // 7.8 px
   await expect(page.getByTestId('kl-status')).toContainText('Stock 23 · Waste 1');
+  await arrived(page.getByTestId('kl-board')); // a second tap while the first card still flies is ignored (a double tap is one draw)
   await finger(page, c, { x: c.x + 30, y: c.y + 4 }); // the stock cannot be lifted: any slide that ends on it is a tap
   await expect(page.getByTestId('kl-status')).toContainText('Stock 22 · Waste 2');
 });

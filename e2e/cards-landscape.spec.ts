@@ -5,7 +5,7 @@ import { SEED, putKlondikeSave, solutionFor, sourceOfMove, tapCard } from './car
 import { createProfile, uniqueName } from './helpers';
 import { COLS, initialState, rankTargets } from '../games/spider/rules';
 import { spiderPuzzle } from './cards';
-import { sourceCard } from '../games/klondike/rules';
+import { allFaceUp, play, sourceCard } from '../games/klondike/rules';
 
 /**
  * The card tables on a phone turned on its side (project landscape-844: 844x390, touch). They are played that way: no
@@ -147,4 +147,64 @@ test('klondike on its side: the buttons are a rail beside the table, and a finis
   expect(rb.y).toBeGreaterThanOrEqual(top.y - 0.5);
   expect(rb.y + rb.height).toBeLessThanOrEqual(top.y + top.height + 0.5);
   await expect(page.locator('[data-pile^="f"]')).toHaveCount(52);
+});
+
+test('klondike on its side: the status stacks in the rail, the floating Auto-finish button covers no card, and the foot of the table clears the home indicator', async ({ page }) => {
+  const id = await createProfile(page, uniqueName('Ls'));
+  await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+  await expect(page.getByTestId('kl-board')).toBeVisible();
+  await page.waitForTimeout(1200);
+  // "Stock 24", "Waste 0" and "0 moves" are three lines of their own: no separator left dangling at the end of one
+  const parts = await page.locator('[data-testid="kl-status"] .part').all();
+  expect(parts).toHaveLength(3);
+  const ys = [];
+  for (const p of parts) ys.push((await p.boundingBox())!.y);
+  expect(new Set(ys.map((y) => Math.round(y))).size, 'every part on its own line').toBe(3);
+  for (const p of parts) expect(((await p.innerText()).trim()).endsWith('·')).toBe(false);
+
+  // an every-card-face-up position: the solver confirms the win; the floating button shows only if it covers no card
+  const { p, plan } = solutionFor('draw1', SEED);
+  let st = logic.initialState(p);
+  let i = 0;
+  while (!allFaceUp(st)) st = play(st, plan[i++]!, p.draw)!;
+  await putKlondikeSave(page, id, 'draw1', SEED, st, 90_000);
+  await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+  await expect(page.getByTestId('kl-finish')).toBeVisible();
+  await page.waitForTimeout(400);
+  const fl = await page.getByTestId('kl-autofinish').boundingBox();
+  if (fl) {
+    for (const c of await page.locator('[data-id]').all()) {
+      const b = (await c.boundingBox())!;
+      expect(b.x < fl.x + fl.width && fl.x < b.x + b.width && b.y < fl.y + fl.height && fl.y < b.y + b.height, `card ${await c.getAttribute('data-id')} under the floating button`).toBe(false);
+    }
+  }
+
+  // the home indicator: with a 24 px bottom inset the tallest column (6 down, K..A up) ends above it
+  const run = [12, 24, 36, 48, 8, 20, 32, 44, 4, 16, 28, 40, 0];
+  const hidden = [1, 2, 3, 5, 6, 7];
+  const column = [...hidden, ...run];
+  const stock = Array.from({ length: 52 }, (_, n) => n).filter((c) => !column.includes(c));
+  const tall = { tab: [column, [], [], [], [], [], []], down: [6, 0, 0, 0, 0, 0, 0], found: [0, 0, 0, 0], stock, waste: [], moves: 0, hints: 0, undo: [] };
+  await putKlondikeSave(page, id, 'draw1', SEED + 9, tall as never);
+  await page.goto(`/play/klondike?seed=${SEED + 9}&v=draw1`);
+  await expect(page.getByTestId(`card-${column[18]}`)).toBeVisible();
+  await page.waitForTimeout(1300);
+  const board = (await page.getByTestId('kl-board').boundingBox())!;
+  const lowestOf = async () => {
+    let lowest = 0;
+    for (const c of column) {
+      const b = (await page.getByTestId(`card-${c}`).boundingBox())!;
+      lowest = Math.max(lowest, b.y + b.height);
+    }
+    return lowest;
+  };
+  const before = await lowestOf();
+  expect(before).toBeLessThanOrEqual(board.y + board.height + 0.5);
+  await page.evaluate(() => document.documentElement.style.setProperty('--sab', '24px'));
+  await page.waitForTimeout(600);
+  expect(await lowestOf(), 'the last card ends above the inset').toBeLessThanOrEqual(board.y + board.height - 24 + 0.5);
+  for (const f of ['slot-f0', 'slot-f1', 'slot-f2', 'slot-f3']) {
+    const b = (await page.getByTestId(f).boundingBox())!;
+    expect(b.y + b.height, f).toBeLessThanOrEqual(board.y + board.height - 24 + 0.5);
+  }
 });

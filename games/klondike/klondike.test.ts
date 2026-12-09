@@ -291,6 +291,19 @@ describe('solver', () => {
     }
   });
 
+  it('a position the solver could not win is searched once: the next Hints in it answer from the rules of thumb at once', () => {
+    // dealFrom(1, 1) is a shuffle that is not on the winnable list: the solver spends its whole budget and finds nothing (~1 s)
+    const s0 = initialKState(dealFrom(1, 1));
+    const planner = new HintPlanner();
+    const first = planner.hint(s0, 1);
+    expect(first).not.toBeNull();
+    const t = Date.now();
+    for (let i = 0; i < 20; i++) expect(planner.hint(s0, 1)).toEqual(first);
+    expect(Date.now() - t, 'twenty more Hints in the same lost position').toBeLessThan(150);
+    // a bigger budget than the one that failed is still allowed to try
+    expect(planner.hint(s0, 1, SCAN_BUDGET + 1)).not.toBeNull();
+  }, 30_000);
+
   it.each(VARIANTS)('%s: the rule-of-thumb fallback (no solver) never repeats a position either', (v) => {
     const list = dealList(v);
     for (let n = 0; n < 50; n++) {

@@ -1,5 +1,9 @@
 import { expect, test } from './fixtures';
-import { K, allFaceUp, mvKind, options, play, sourceCard } from '../games/klondike/rules';
+import { K, allFaceUp, initialKState, mvKind, options, play, sourceCard } from '../games/klondike/rules';
+import { dealFrom } from '../games/klondike/deal';
+import { SCAN_BUDGET } from '../games/klondike/deals';
+import { HintPlanner } from '../games/klondike/hint';
+import { solve } from '../games/klondike/solver';
 import type { KState } from '../games/klondike/rules';
 import logic from '../games/klondike/index';
 import {
@@ -7,8 +11,9 @@ import {
   centreOf,
   destOfMove,
   dragCard,
+  arrived,
   dragTo,
-  drawStock,
+  drawStock as stockTap,
   pileOf,
   putKlondikeSave,
   sameDest,
@@ -17,7 +22,7 @@ import {
   solutionFor,
   sourceOfMove,
   tableSnapshot,
-  tapCard,
+  tapCard as cardTap,
 } from './cards';
 import { createProfile, saveOnServer, uniqueName } from './helpers';
 import type { Page } from '@playwright/test';
@@ -27,6 +32,21 @@ test.use({ hasTouch: true });
 
 const isDone = (s: KState) => s.found.every((f) => f === 13);
 const moves = (page: Page) => page.getByTestId('kl-moves');
+
+/** The game ignores a second stock tap while the cards of the first are still flying (a double tap is one draw). */
+const calm = (page: Page) => arrived(page.getByTestId('kl-board'));
+async function drawStock(page: Page, how: 'tap' | 'click' = 'tap') {
+  await calm(page);
+  await stockTap(page, how);
+}
+/** ... and a tap on a card whose face turned up less than 300 ms ago (the tail of a double tap on the card above it). */
+const FRESH_MS = 330;
+let flippedAt = 0;
+async function tapCard(page: Page, code: number) {
+  const wait = FRESH_MS - (Date.now() - flippedAt);
+  if (wait > 0) await page.waitForTimeout(wait);
+  await cardTap(page, code);
+}
 
 /** Make one solver move through the UI; returns how it was done. */
 async function exec(page: Page, s: KState, m: number, how: 'tap' | 'drag'): Promise<'draw' | 'tap' | 'cycle' | 'drag'> {
@@ -39,12 +59,14 @@ async function exec(page: Page, s: KState, m: number, how: 'tap' | 'drag'): Prom
   const dest = destOfMove(m);
   if (how === 'drag') {
     await dragCard(page, s, src, dest);
+    flippedAt = Date.now();
     return 'drag';
   }
   const i = options(s, src).findIndex((o) => sameDest(o.dest, dest));
   expect(i, "the solver move is one of the card's legal destinations").toBeGreaterThanOrEqual(0);
   const code = sourceCard(s, src);
   for (let k = 0; k <= i; k++) await tapCard(page, code);
+  flippedAt = Date.now();
   return i === 0 ? 'tap' : 'cycle';
 }
 
@@ -191,6 +213,7 @@ test('Undo takes a move back (and counts as one), and keyboard shortcuts work', 
   await page.waitForTimeout(1100); // the deal-in
   await drawStock(page);
   await expect(moves(page)).toHaveText('1');
+  await calm(page);
   await page.keyboard.press('d');
   await expect(moves(page)).toHaveText('2');
   await page.keyboard.press('u');
@@ -312,6 +335,7 @@ test('desktop: mouse and physical keyboard play it', async ({ browser }) => {
   await page.waitForTimeout(1100);
   await drawStock(page, 'click');
   await expect(moves(page)).toHaveText('1');
+  await calm(page);
   await page.keyboard.press('Space');
   await expect(moves(page)).toHaveText('2');
   await page.keyboard.press('Control+z');
@@ -492,4 +516,237 @@ test('a card with no move shakes, shows no text, and moves nothing', async ({ pa
   await page.waitForTimeout(400);
   await expect(moves(page)).toHaveText('0');
   await expect(page.locator('.toast')).toHaveCount(0); // no nagging text
+});
+
+// ---- the fixes of the second review --------------------------------------------------------------------------
+
+test('the stock is a labelled, focusable button: the label says what a press does, Enter draws, and the bar buttons are plain text', async ({ page }) => {
+  await createProfile(page, uniqueName('Ka'));
+  await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+  await expect(page.getByTestId('kl-board')).toBeVisible();
+  await page.waitForTimeout(1200);
+  const draw = page.getByRole('button', { name: 'Draw from the stock, 24 left' });
+  await expect(draw).toHaveCount(1);
+  await expect(draw).toHaveAttribute('data-testid', 'kl-draw');
+  // it sits on the pile
+  const pile = (await page.getByTestId('slot-stock').boundingBox())!;
+  const btn = (await draw.boundingBox())!;
+  expect(Math.abs(btn.x - pile.x)).toBeLessThan(1.5);
+  expect(Math.abs(btn.y - pile.y)).toBeLessThan(1.5);
+  expect(Math.abs(btn.width - pile.width)).toBeLessThan(1.5);
+  // a keyboard user reaches it and draws with Enter; the label follows the state
+  await draw.focus();
+  await expect(draw).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(moves(page)).toHaveText('1');
+  await expect(page.getByRole('button', { name: 'Draw from the stock, 23 left' })).toBeFocused(); // focus stays where it was
+  // the bar's buttons read as words: the icons are decoration
+  for (const [id, name] of [['kl-undo', 'Undo'], ['kl-hint', 'Hint'], ['kl-restart', 'Restart']] as const) await expect(page.getByTestId(id)).toHaveAccessibleName(name);
+  // a keyboard shortcut no longer throws the focus away
+  await page.getByTestId('kl-hint').focus();
+  await page.keyboard.press('u');
+  await expect(moves(page)).toHaveText('2');
+  await expect(page.getByTestId('kl-hint')).toBeFocused();
+});
+
+test('the label of the stock turns to "Turn the waste over" when the stock is out', async ({ page }) => {
+  const id = await createProfile(page, uniqueName('Kw'));
+  const st = logic.initialState(logic.generate(SEED, 'draw1'));
+  const waste = st.stock.slice().reverse();
+  await putKlondikeSave(page, id, 'draw1', SEED, { ...st, stock: [], waste, moves: 24 });
+  await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+  await expect(page.getByRole('button', { name: 'Turn the waste over' })).toHaveCount(1);
+});
+
+test('a double tap on the stock is one draw, and on the last card it does not turn the waste over unseen', async ({ page }) => {
+  const id = await createProfile(page, uniqueName('Kdt'));
+  await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+  await page.waitForTimeout(1200);
+  const b = (await page.getByTestId('slot-stock').boundingBox())!;
+  const x = b.x + b.width / 2;
+  const y = b.y + b.height / 2;
+  await page.touchscreen.tap(x, y);
+  await page.waitForTimeout(60);
+  await page.touchscreen.tap(x, y); // while the card is still flying
+  await expect(moves(page)).toHaveText('1');
+  await page.waitForTimeout(500);
+  await expect(moves(page)).toHaveText('1');
+  await calm(page);
+  await page.touchscreen.tap(x, y);
+  await expect(moves(page)).toHaveText('2');
+  void id;
+});
+
+test('a double tap on the last card of the stock draws it and stops: the waste is not turned over unseen', async ({ page }) => {
+  const id = await createProfile(page, uniqueName('Kdl'));
+  const st = logic.initialState(logic.generate(SEED, 'draw1'));
+  await putKlondikeSave(page, id, 'draw1', SEED, { ...st, stock: [st.stock[0]!], waste: st.stock.slice(1), moves: 30 });
+  await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+  await expect(page.getByTestId('kl-status')).toContainText('Stock 1 · Waste 23');
+  await page.waitForTimeout(500);
+  const b = (await page.getByTestId('slot-stock').boundingBox())!;
+  const x = b.x + b.width / 2;
+  const y = b.y + b.height / 2;
+  await page.touchscreen.tap(x, y);
+  await page.waitForTimeout(60);
+  await page.touchscreen.tap(x, y);
+  await page.waitForTimeout(600);
+  await expect(page.getByTestId('kl-status')).toContainText('Stock 0 · Waste 24');
+  await expect(moves(page)).toHaveText('31');
+  await calm(page);
+  await page.touchscreen.tap(x, y); // the player has seen it: now it turns over
+  await expect(page.getByTestId('kl-status')).toContainText('Stock 24 · Waste 0');
+});
+
+test('a double tap on a card does not also play the card it uncovers; a tap a moment later does', async ({ page }) => {
+  test.setTimeout(60_000);
+  const id = await createProfile(page, uniqueName('Kdc'));
+  // a column whose only face-up card has a move and whose face-down card below it has one too
+  let found: { seed: number; state: KState; a: number; b: number; col: number } | null = null;
+  for (let seed = SEED; seed < SEED + 400 && !found; seed++) {
+    const state = logic.initialState(logic.generate(seed, 'draw1'));
+    for (let c = 1; c < 7 && !found; c++) {
+      const col = state.tab[c]!;
+      const a = col[col.length - 1]!;
+      const opts = options(state, { k: 't', col: c, idx: col.length - 1 });
+      if (!opts.length) continue;
+      const next = play(state, opts[0]!.move, 1)!;
+      const nc = next.tab[c]!;
+      const b = nc[nc.length - 1]!;
+      if (options(next, { k: 't', col: c, idx: nc.length - 1 }).length > 0) found = { seed, state, a, b, col: c };
+    }
+  }
+  expect(found, 'a deal with a double-tap trap').not.toBeNull();
+  await putKlondikeSave(page, id, 'draw1', found!.seed, found!.state);
+  await page.goto(`/play/klondike?seed=${found!.seed}&v=draw1`);
+  await page.waitForTimeout(1300);
+  const a = await settled(page.getByTestId(`card-${found!.a}`));
+  const x = a.x + 8;
+  const y = a.y + 8;
+  await page.touchscreen.tap(x, y);
+  await page.waitForTimeout(70);
+  await page.touchscreen.tap(x, y); // the second tap of a double tap lands on the card that was just turned up
+  await page.waitForTimeout(350);
+  await expect(moves(page)).toHaveText('1');
+  await expect(page.getByTestId(`card-${found!.b}`)).toHaveAttribute('data-up', '1');
+  await expect(page.getByTestId(`card-${found!.b}`)).toHaveAttribute('data-pile', `t${found!.col}`);
+  // once the player has seen it, it plays
+  await tapCard(page, found!.b);
+  await expect(moves(page)).toHaveText('2');
+});
+
+/** A position where the solver's hint is a card move that is NOT the card's first (best-scored) option, so the tap and the hint disagree. */
+function hintTapTrap(): { seed: number; state: KState; card: number; hintMove: number; destPile: string } | null {
+  for (let seed = SEED; seed < SEED + 40; seed++) {
+    const p = logic.generate(seed, 'draw1');
+    let st = logic.initialState(p);
+    const { plan } = solve(st, 1, SCAN_BUDGET);
+    for (let i = 0; i < plan.length; i++) {
+      const m = plan[i]!;
+      if (mvKind(m) === K.DRAW || mvKind(m) === K.RECYCLE) {
+        st = play(st, m, 1)!;
+        continue;
+      }
+      // what Hint would say here: the first step of the winning line from this very position
+      const h = new HintPlanner().hint(st, 1);
+      if (h && !h.stock && h.dest) {
+        const src = sourceOfMove(st, h.move);
+        const opts = options(st, src);
+        if (opts.length > 1 && opts[0]!.move !== h.move) {
+          const dest = h.dest.k === 'f' ? '' : `t${h.dest.col}`;
+          return { seed, state: st, card: h.card, hintMove: h.move, destPile: dest };
+        }
+      }
+      st = play(st, m, 1)!;
+    }
+  }
+  return null;
+}
+
+test('tapping the card Hint points at plays the hinted move, not the card\'s other favourite', async ({ page }) => {
+  test.setTimeout(90_000);
+  const id = await createProfile(page, uniqueName('Kht'));
+  const trap = hintTapTrap();
+  expect(trap, 'a position where the hint and the best-scored option differ').not.toBeNull();
+  await putKlondikeSave(page, id, 'draw1', trap!.seed, trap!.state, 60_000);
+  await page.goto(`/play/klondike?seed=${trap!.seed}&v=draw1`);
+  await expect(moves(page)).toHaveText(String(trap!.state.moves));
+  await page.waitForTimeout(500);
+  await page.getByTestId('kl-hint').click();
+  await expect(page.getByTestId(`card-${trap!.card}`).locator('.hl-src')).toHaveCount(1);
+  await tapCard(page, trap!.card);
+  await expect(moves(page)).toHaveText(String(trap!.state.moves + 1));
+  await expect(page.getByTestId(`card-${trap!.card}`)).toHaveAttribute('data-pile', trap!.destPile === '' ? /^f\d$/ : trap!.destPile);
+});
+
+test('Hint and Auto-finish are answered by a Web Worker, and the page still plays if no worker can start', async ({ page, browser }) => {
+  test.setTimeout(90_000);
+  const id = await createProfile(page, uniqueName('Kwk'));
+  await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+  await expect(page.getByTestId('kl-board')).toBeVisible();
+  await page.getByTestId('kl-hint').click();
+  await expect(page.locator('.hl')).not.toHaveCount(0);
+  expect(page.workers().some((w) => /solver\.worker/.test(w.url())), `workers: ${page.workers().map((w) => w.url()).join(', ')}`).toBe(true);
+  void id;
+  // no worker: the same page, the same answers, on the main thread
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const p2 = await ctx.newPage();
+  await p2.addInitScript(() => {
+    (window as unknown as { Worker?: unknown }).Worker = undefined;
+  });
+  await createProfile(p2, uniqueName('Kwm'));
+  await p2.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+  await expect(p2.getByTestId('kl-board')).toBeVisible();
+  await p2.getByTestId('kl-hint').click();
+  await expect(p2.locator('.hl')).not.toHaveCount(0);
+  expect(p2.workers().filter((w) => /solver\.worker/.test(w.url()))).toHaveLength(0);
+  await ctx.close();
+});
+
+test('a Hint that takes the solver a full second does not freeze the page: frames keep coming, and the button shows it is thinking', async ({ page }) => {
+  test.setTimeout(90_000);
+  const id = await createProfile(page, uniqueName('Kfz'));
+  // a shuffle that is not on the winnable list: the solver spends its whole budget (about a second) and finds nothing
+  const hard = initialKState(dealFrom(1, 1));
+  await putKlondikeSave(page, id, 'draw1', SEED, hard, 30_000);
+  await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+  await expect(moves(page)).toHaveText('0');
+  await page.waitForTimeout(400); // before the 800 ms warm-up starts
+  await page.evaluate(() => {
+    const w = window as unknown as { __gap: number; __last: number };
+    w.__gap = 0;
+    w.__last = performance.now();
+    const tick = () => {
+      const now = performance.now();
+      w.__gap = Math.max(w.__gap, now - w.__last);
+      w.__last = now;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.getByTestId('kl-hint').click();
+  await expect(page.getByTestId('kl-hint')).toHaveAttribute('aria-busy', 'true');
+  await expect(page.locator('.hl')).not.toHaveCount(0, { timeout: 20_000 });
+  const gap = await page.evaluate(() => (window as unknown as { __gap: number }).__gap);
+  expect(gap, 'the longest gap between two frames while the solver ran').toBeLessThan(250);
+  await expect(page.getByTestId('kl-hint')).toHaveAttribute('aria-busy', 'false');
+});
+
+test('the Auto-finish button floats only where it covers no card', async ({ page }) => {
+  test.setTimeout(150_000);
+  const id = await createProfile(page, uniqueName('Kfl'));
+  const { p, plan } = solutionFor('draw1', SEED);
+  let st = logic.initialState(p);
+  let i = 0;
+  while (!allFaceUp(st)) st = play(st, plan[i++]!, p.draw)!;
+  await putKlondikeSave(page, id, 'draw1', SEED, st, 90_000);
+  await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
+  await expect(page.getByTestId('kl-autofinish')).toBeVisible();
+  await page.waitForTimeout(400);
+  const f = (await page.getByTestId('kl-autofinish').boundingBox())!;
+  for (const c of await page.locator('[data-id]').all()) {
+    const b = (await c.boundingBox())!;
+    const hit = b.x < f.x + f.width && f.x < b.x + b.width && b.y < f.y + f.height && f.y < b.y + b.height;
+    expect(hit, `card ${await c.getAttribute('data-id')} is under the Auto-finish button`).toBe(false);
+  }
 });
