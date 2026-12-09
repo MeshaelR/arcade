@@ -56,6 +56,10 @@ for (const u of urls) {
   else fail.push(`precached file missing from dist: ${u}`);
 }
 for (const id of ids) if (!urls.some((u) => u.includes(`game-${id}-`))) fail.push(`game "${id}" is not precached (offline play would break)`);
+// a Web Worker a game starts (Klondike's solver) is its own file, not a game-<id> chunk: it must be precached too, or the game falls back to the main thread offline
+const workers = assets.filter((f) => /\.worker-[\w-]+\.js$/.test(f));
+for (const wk of workers) if (!urls.some((u) => u.endsWith(wk))) fail.push(`worker ${wk} is not precached (offline play would lose it)`);
+console.log(`workers: ${workers.length}${workers.length ? ` (${workers.join(', ')}), all precached` : ''}`);
 console.log(`precache: ${urls.length} files, ${(total / 1048576).toFixed(2)} MB (budget ${PRECACHE_MAX / 1048576} MB, target ${PRECACHE_TARGET / 1048576} MB)`);
 if (total > PRECACHE_MAX) fail.push(`precache ${kb(total)} > 3 MB`);
 else if (total > PRECACHE_TARGET) console.warn('warning: precache is above the 2 MB target');

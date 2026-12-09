@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures';
 import type { Page } from '@playwright/test';
-import { centreOf, dragTo, putKlondikeSave, seedWithColumnMove } from './cards';
+import { SEED, centreOf, dragTo, putKlondikeSave, seedWithColumnMove } from './cards';
 import { createProfile, uniqueName } from './helpers';
 import { COLS, initialState, rankTargets } from '../games/spider/rules';
 import { spiderPuzzle } from './cards';
@@ -143,5 +143,36 @@ test('klondike: a toast stays inside the centred column too', async ({ page }) =
     const b = (await t.boundingBox())!;
     expect(b.width).toBeLessThanOrEqual(520);
     expect(Math.abs(b.x + b.width / 2 - 640)).toBeLessThan(2);
+  }
+});
+
+test('klondike: laptops and big monitors get the classic table, the cards are as large as the readable column allows, and the fan shows every index', async ({ page }) => {
+  test.setTimeout(60_000);
+  const id = await createProfile(page, uniqueName('Dl'));
+  // 6 face-down cards under a king-to-ace run: the worst column
+  const run = [12, 24, 36, 48, 8, 20, 32, 44, 4, 16, 28, 40, 0];
+  const column = [1, 2, 3, 5, 6, 7, ...run];
+  const stock = Array.from({ length: 52 }, (_, n) => n).filter((c) => !column.includes(c));
+  const tall = { tab: [column, [], [], [], [], [], []], down: [6, 0, 0, 0, 0, 0, 0], found: [0, 0, 0, 0], stock, waste: [], moves: 0, hints: 0, undo: [] };
+  await putKlondikeSave(page, id, 'draw1', SEED + 9, tall as never);
+  for (const [w, h, minCw, maxCw] of [[1366, 768, 72, 130], [1280, 800, 72, 130], [1920, 1080, 120, 150], [1024, 768, 60, 130]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto(`/play/klondike?seed=${SEED + 9}&v=draw1`);
+    await expect(page.getByTestId(`card-${column[18]}`)).toBeVisible();
+    await page.waitForTimeout(1300);
+    const stockB = (await page.getByTestId('slot-stock').boundingBox())!;
+    const f0 = (await page.getByTestId('slot-f0').boundingBox())!;
+    const t0 = (await page.getByTestId('slot-t0').boundingBox())!;
+    expect(Math.abs(stockB.y - f0.y), `${w}x${h}: stock and foundations share the top row`).toBeLessThan(1);
+    expect(t0.y, `${w}x${h}: the columns are below it`).toBeGreaterThan(stockB.y + stockB.height - 1);
+    expect(stockB.width, `${w}x${h} card width`).toBeGreaterThanOrEqual(minCw);
+    expect(stockB.width, `${w}x${h} card width`).toBeLessThanOrEqual(maxCw);
+    const board = (await page.getByTestId('kl-board').boundingBox())!;
+    const ys: number[] = [];
+    for (const c of column) ys.push((await page.getByTestId(`card-${c}`).boundingBox())!.y);
+    const band = Math.max(15, Math.min(34, Math.round(stockB.width * 0.3)));
+    for (let i = 6; i < 18; i++) expect(ys[i + 1]! - ys[i]!, `${w}x${h}: face-up step ${i}`).toBeGreaterThanOrEqual(band - 0.6);
+    const last = (await page.getByTestId(`card-${column[18]}`).boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual(board.y + board.height + 0.5);
   }
 });

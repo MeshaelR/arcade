@@ -1,12 +1,16 @@
 /**
  * Pure layout maths for the Klondike table: where every card sits for a given table size, and where a dragged run may
- * land. No DOM. Two arrangements, and `geometry` takes whichever gives the bigger cards:
- *   classic  stock and waste top left, the four foundations top right, the seven columns below (phones upright, desktops)
- *   side     a phone on its side: stock above waste in a column at the left, the foundations in a column at the right
- *            (overlapping vertically when the height is short), the seven columns between them using the full height
- * Everything is anchored to the TOP of the table; a column that grows compresses its fan instead of leaving the table.
+ * land. No DOM. Two arrangements:
+ *   classic  stock and waste top left, the four foundations top right, the seven columns below. Every window but one.
+ *   side     a phone on its side (a SHORT table: under 480 px high and wider than high): stock above waste in a column at the
+ *            left, the foundations at the right (one column of four when they fit, else two by two, never overlapping),
+ *            the seven columns between them using the full height
+ * Card size is not a free choice: fitCard picks the largest card for which the tallest realistic column (6 face down and a
+ * king-to-ace run of 13) fits with every face-up step still showing its whole index. The steps of a column come from
+ * fanSteps, and on a tall table the face-up fan opens up (up to half the card height) while the reference column still fits.
+ * Everything is anchored to the TOP of the table.
  */
-import { CARD_RATIO } from '../../lib/cards/geometry';
+import { MAX_CW, MIN_CW, cardHeight, fanSteps, fitCard, indexBand } from '../../lib/cards/geometry';
 import type { CardView, DropZone, SlotView } from '../../lib/cards/types';
 import { COLS, SUITS, cardOf, options, rankOf, sourceCard, suitOf } from '../../../../games/klondike/rules';
 import type { KState, Source } from '../../../../games/klondike/rules';
@@ -35,41 +39,45 @@ export interface Geo {
   /** Offset between the last three waste cards in draw 3. */
   wasteStep: Pt;
   found: Pt[];
-  /** Preferred steps of a face-down and a face-up card in a column, and the least they compress to. */
-  fd: number;
-  fu: number;
-  fdMin: number;
-  fuMin: number;
+  /** The face-up step a column opens up to while there is room (the reference column still fits at it). */
+  fuOpen: number;
 }
 
-/** A card is never wider than this, however big the window (about 120 px on a desktop). */
-export const MAX_CW = 120;
-const MIN_CW = 24;
-const FD_MIN = 6;
-const FU_MIN = 14;
-const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
-const sizeOf = (cw: number): number => Math.round(cw * CARD_RATIO);
+/** The reference column the card size is chosen for: 6 face down, then a king-to-ace run. */
+export const REF_DOWN = 6;
+export const REF_UP = 13;
+/** A table shorter than this (and wider than high) is a phone on its side. */
+export const SHORT_TABLE = 480;
 
-function fans(ch: number): { fd: number; fu: number } {
-  return { fd: Math.max(FD_MIN, Math.round(ch * 0.17)), fu: Math.max(FU_MIN, Math.round(ch * 0.32)) };
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+const rowGapOf = (ch: number): number => clamp(Math.round(ch * 0.08), 6, 14);
+const vGapOf = (ch: number): number => clamp(Math.round(ch * 0.06), 4, 10);
+
+/** The face-up step the fan opens up to: half a card at most, and never so much that the reference column stops fitting. */
+function openStep(cw: number, ch: number, span: number): number {
+  const ref = fanSteps({ ch, cw, nDown: REF_DOWN, nUp: REF_UP, span });
+  const room = span - ch - REF_DOWN * ref.fd;
+  return Math.max(ref.fu, Math.min(Math.round(ch * 0.5), Math.floor(room / (REF_UP - 1))));
 }
 
 function classic(w: number, h: number): Geo {
   const pad = clamp(Math.round(w * 0.012), 4, 12);
-  const gap = clamp(Math.round(w * 0.012), 3, 14);
-  let cw = Math.min(MAX_CW, Math.floor((w - 2 * pad - 6 * gap) / 7));
-  let rg = 8;
-  for (; cw > MIN_CW; cw--) {
-    const ch = sizeOf(cw);
-    rg = clamp(Math.round(ch * 0.08), 6, 14);
-    if (pad + ch + rg + ch + 6 * FD_MIN + 12 * FU_MIN + pad <= h) break;
-  }
-  cw = Math.max(MIN_CW, cw);
-  const ch = sizeOf(cw);
-  rg = clamp(Math.round(ch * 0.08), 6, 14);
+  const gap0 = clamp(Math.round(w * 0.012), 3, 14);
+  const cw = fitCard({
+    maxCw: MAX_CW,
+    widthCw: Math.floor((w - 2 * pad - 6 * gap0) / 7),
+    availH: h,
+    refDown: REF_DOWN,
+    refUp: REF_UP,
+    extraH: (ch) => 2 * pad + ch + rowGapOf(ch),
+  });
+  const ch = cardHeight(cw);
+  // big cards on a wide window get roomier gutters
+  const gap = Math.max(gap0, Math.min(clamp(Math.round(cw * 0.1), 3, 22), Math.floor((w - 2 * pad - 7 * cw) / 6)));
   const x0 = Math.round((w - (7 * cw + 6 * gap)) / 2);
   const col = Array.from({ length: COLS }, (_, c) => x0 + c * (cw + gap));
-  const topY = pad;
+  const tabY = pad + ch + rowGapOf(ch);
+  const bottom = h - pad;
   return {
     mode: 'classic',
     w,
@@ -79,39 +87,48 @@ function classic(w: number, h: number): Geo {
     pad,
     gap,
     col,
-    tabY: topY + ch + rg,
-    bottom: h - pad,
-    stock: { x: col[0]!, y: topY },
-    waste: { x: col[1]!, y: topY },
+    tabY,
+    bottom,
+    stock: { x: col[0]!, y: pad },
+    waste: { x: col[1]!, y: pad },
     wasteStep: { x: Math.round(cw * 0.45), y: 0 },
-    found: Array.from({ length: SUITS }, (_, s) => ({ x: col[3 + s]!, y: topY })),
-    ...fans(ch),
-    fdMin: FD_MIN,
-    fuMin: FU_MIN,
+    found: Array.from({ length: SUITS }, (_, s) => ({ x: col[3 + s]!, y: pad })),
+    fuOpen: openStep(cw, ch, bottom - tabY),
   };
 }
 
-function side(w: number, h: number): Geo {
+/** `inset` is the bottom safe-area inset: the home indicator of a phone on its side sits over the lowest edge of the table. */
+function side(w: number, h: number, inset: number): Geo {
   const pad = clamp(Math.round(Math.min(w, h) * 0.02), 4, 10);
   const gap = clamp(Math.round(w * 0.007), 3, 8);
   const g2 = gap * 2;
-  let cw = Math.min(MAX_CW, Math.floor((w - 2 * pad - 2 * g2 - 6 * gap) / 9));
-  const fit = (c: number): boolean => {
-    const ch = sizeOf(c);
-    const vg = clamp(Math.round(ch * 0.06), 4, 10);
-    const wf = Math.max(10, Math.round(ch * 0.16));
-    return pad + ch + 6 * FD_MIN + 12 * FU_MIN + pad <= h && pad + ch + vg + ch + 2 * wf + pad <= h;
+  const avail = h - inset;
+  const build = (fcols: 1 | 2): number => {
+    const widthCw = Math.floor((w - 2 * pad - 2 * g2 - 6 * gap - (fcols - 1) * gap) / (8 + fcols));
+    let cw = fitCard({ maxCw: MAX_CW, widthCw, availH: avail, refDown: REF_DOWN, refUp: REF_UP, extraH: 2 * pad });
+    const fits = (c: number): boolean => {
+      const ch = cardHeight(c);
+      const left = pad + ch + vGapOf(ch) + ch + 2 * indexBand(c) + pad <= avail; // stock, then the waste with its draw-3 fan
+      const right = fcols === 2 ? pad + 2 * ch + vGapOf(ch) + pad <= avail : pad + 4 * ch + 3 * vGapOf(ch) + pad <= avail;
+      return left && right;
+    };
+    while (cw > MIN_CW && !fits(cw)) cw--;
+    return cw;
   };
-  while (cw > MIN_CW && !fit(cw)) cw--;
-  cw = Math.max(MIN_CW, cw);
-  const ch = sizeOf(cw);
-  const vg = clamp(Math.round(ch * 0.06), 4, 10);
-  const wf = Math.max(10, Math.round(ch * 0.16));
-  const total = 9 * cw + 6 * gap + 2 * g2;
+  const one = build(1);
+  const two = build(2);
+  const fcols: 1 | 2 = one >= two ? 1 : 2;
+  const cw = fcols === 1 ? one : two;
+  const ch = cardHeight(cw);
+  const vg = vGapOf(ch);
+  const total = (8 + fcols) * cw + 6 * gap + 2 * g2 + (fcols - 1) * gap;
   const x0 = Math.round((w - total) / 2);
   const col = Array.from({ length: COLS }, (_, c) => x0 + cw + g2 + c * (cw + gap));
   const rightX = col[6]! + cw + g2;
-  const step = Math.min(ch + vg, Math.floor((h - 2 * pad - ch) / 3));
+  const found = Array.from({ length: SUITS }, (_, s) =>
+    fcols === 1 ? { x: rightX, y: pad + s * (ch + vg) } : { x: rightX + (s % 2) * (cw + gap), y: pad + Math.floor(s / 2) * (ch + vg) },
+  );
+  const bottom = avail - pad;
   return {
     mode: 'side',
     w,
@@ -122,31 +139,37 @@ function side(w: number, h: number): Geo {
     gap,
     col,
     tabY: pad,
-    bottom: h - pad,
+    bottom,
     stock: { x: x0, y: pad },
     waste: { x: x0, y: pad + ch + vg },
-    wasteStep: { x: 0, y: wf },
-    found: Array.from({ length: SUITS }, (_, s) => ({ x: rightX, y: pad + s * step })),
-    ...fans(ch),
-    fdMin: FD_MIN,
-    fuMin: FU_MIN,
+    wasteStep: { x: 0, y: indexBand(cw) },
+    found,
+    fuOpen: openStep(cw, ch, bottom - pad),
   };
 }
 
-/** The layout for a table of this size: the arrangement that gives the larger cards (classic when they tie). */
-export function geometry(w: number, h: number): Geo {
-  const a = classic(w, h);
-  const b = side(w, h);
-  return b.cw > a.cw ? b : a;
+/** The layout for a table of this size: the phone-on-its-side arrangement only for a short, wide table, else classic. */
+export function geometry(w: number, h: number, inset = 0): Geo {
+  return h < SHORT_TABLE && w > h ? side(w, h, Math.max(0, inset)) : classic(w, h);
 }
 
-/** Vertical step between face-down and face-up cards of a column, compressed so the column fits. */
+/**
+ * Vertical step below a face-down card (fd) and below a face-up card (fu) of a column of nDown face-down and nUp face-up
+ * cards: fanSteps squeezes them to fit, the face-up step opens up while there is room, and as a last resort on a table
+ * too small for any readable column they shrink below the usual floors so the last card still ends inside the table.
+ */
 export function steps(g: Geo, nDown: number, nUp: number): { fd: number; fu: number } {
-  const span = g.bottom - g.tabY - g.ch;
-  let fu = g.fu;
-  let fd = g.fd;
-  if (nUp > 1 && nDown * fd + (nUp - 1) * fu > span) fu = Math.max(g.fuMin, Math.min(fu, (span - nDown * fd) / (nUp - 1)));
-  if (nDown * fd + Math.max(0, nUp - 1) * fu > span && nDown > 0) fd = Math.max(g.fdMin, Math.min(fd, (span - Math.max(0, nUp - 1) * fu) / nDown));
+  const span = g.bottom - g.tabY;
+  const base = fanSteps({ ch: g.ch, cw: g.cw, nDown, nUp, span });
+  let fd = base.fd;
+  let fu = base.fu;
+  const up = Math.max(0, nUp - 1);
+  const down = nUp > 0 ? nDown : Math.max(0, nDown - 1);
+  if (up > 0 && g.fuOpen > fu) fu = Math.max(fu, Math.min(g.fuOpen, Math.floor((span - g.ch - down * fd) / up)));
+  if (down * fd + up * fu + g.ch > span) {
+    if (up > 0) fu = Math.max(3, Math.min(fu, Math.floor((span - g.ch - down * fd) / up)));
+    if (down * fd + up * fu + g.ch > span && down > 0) fd = Math.max(2, Math.min(fd, Math.floor((span - g.ch - up * fu) / down)));
+  }
   return { fd, fu };
 }
 
