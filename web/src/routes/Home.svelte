@@ -2,6 +2,7 @@
   import { ALL_GAME_META, GAME_META, getMeta } from '../../../games/meta';
   import type { GameMeta } from '../../../games/core/types';
   import Avatar from '../components/Avatar.svelte';
+  import ChallengeSheet from '../components/ChallengeSheet.svelte';
   import AppHeader from '../components/AppHeader.svelte';
   import GameIcon from '../components/GameIcon.svelte';
   import Icon from '../components/Icon.svelte';
@@ -12,8 +13,6 @@
   import { profile } from '../lib/profile.svelte';
   import { readSave } from '../lib/readSave';
   import { playHref } from '../lib/router';
-  import { navigate } from '../lib/router.svelte';
-  import { rollSeed } from '../lib/seed';
   import { getSession, sessionState } from '../lib/session.svelte';
   import { syncState } from '../lib/sync-state.svelte';
   import { today } from '../lib/today.svelte';
@@ -144,9 +143,8 @@
     });
   });
 
-  function randomPuzzle(g: GameMeta) {
-    navigate(playHref(g.id, { seed: rollSeed(), variant: g.dailyVariant }));
-  }
+  /** The game whose Random button was pressed: the sheet asks for the level, then starts a puzzle. */
+  let choosing = $state<GameMeta | null>(null);
 
   function cell(c: BoardCell | undefined, g: GameMeta): string {
     if (!c) return '–';
@@ -202,7 +200,7 @@
             </span>
           </a>
           {#if g.kind === 'puzzle'}
-            <button type="button" class="rnd" aria-label={`Random ${g.name}`} onclick={() => randomPuzzle(g)} data-testid={`random-${g.id}`}><Icon name="dice" size="18px" /> Random</button>
+            <button type="button" class="rnd" aria-label={`Random ${g.name}`} onclick={() => (choosing = g)} data-testid={`random-${g.id}`}><Icon name="dice" size="18px" /> Random</button>
           {:else}
             <span class="rnd note"><Icon name="loop" size="18px" /> Endless</span>
           {/if}
@@ -249,6 +247,8 @@
     {/if}
   </section>
 </div>
+
+<ChallengeSheet game={choosing} onclose={() => (choosing = null)} />
 
 <style>
   section {

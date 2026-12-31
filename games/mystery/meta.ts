@@ -7,9 +7,10 @@ export const meta: GameMeta = {
   icon: '🕵️',
   kind: 'puzzle',
   variants: [
-    { id: 'easy', label: 'Easy' },
-    { id: 'normal', label: 'Normal' },
-    { id: 'hard', label: 'Hard' },
+    { id: 'easy', label: 'Easy', note: 'Four suspects, two things to work out.' },
+    { id: 'normal', label: 'Normal', note: 'Four suspects, three things to work out.' },
+    { id: 'hard', label: 'Hard', note: 'Five suspects, and longer chains of clues.' },
+    { id: 'expert', label: 'Mastermind', note: 'Five suspects, and hardly a straight answer among them.' },
   ],
   dailyVariant: 'normal',
   blurb: 'Work out who did it from the clues.',

@@ -38,6 +38,8 @@ export interface KPuzzle {
   variant: string;
   /** Cards turned over per draw: 1 or 3. */
   draw: 1 | 3;
+  /** No undo and no hints. */
+  strict?: boolean;
   /** The listed winnable deal this puzzle was dealt from. */
   deal: number;
   /** The seven columns as dealt, bottom to top; the last card of each is face up. */

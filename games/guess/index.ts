@@ -9,12 +9,12 @@ export type { GuessPuzzle, GuessState } from './rules';
 const game: GameLogic<GuessPuzzle, GuessState> = {
   ...meta,
   genVersion: 2,
-  generate: (seed) => ({ answer: answerForSeed(seed) }),
-  initialState: () => ({ guesses: [], hard: false }),
+  generate: (seed, variant) => ({ answer: answerForSeed(seed), max: variant === 'expert' ? 5 : MAX_GUESSES, forced: variant === 'hard' || variant === 'expert' }),
+  initialState: (p) => ({ guesses: [], hard: p.forced }),
   validate(puzzle, state): state is GuessState {
     if (typeof state !== 'object' || state === null) return false;
     const s = state as Partial<GuessState>;
-    if (typeof s.hard !== 'boolean' || !Array.isArray(s.guesses) || s.guesses.length > MAX_GUESSES) return false;
+    if (typeof s.hard !== 'boolean' || !Array.isArray(s.guesses) || s.guesses.length > puzzle.max || (puzzle.forced && !s.hard)) return false;
     // a word never follows the winning guess
     return s.guesses.every((g, i) => typeof g === 'string' && /^[a-z]{5}$/.test(g) && (g !== puzzle.answer || i === s.guesses!.length - 1));
   },
@@ -23,10 +23,10 @@ const game: GameLogic<GuessPuzzle, GuessState> = {
   share(p, s) {
     const solved = isSolved(p, s);
     // the shell writes the first line (icon, name, day or seed) and the link
-    const head = `${solved ? s.guesses.length : 'X'}/${MAX_GUESSES}${s.hard ? '*' : ''}`;
+    const head = `${solved ? s.guesses.length : 'X'}/${p.max}${s.hard ? '*' : ''}`;
     return `${head}\n\n${s.guesses.map((g) => emojiRow(feedback(g, p.answer))).join('\n')}`;
   },
-  summary: (p, s) => `${isSolved(p, s) ? s.guesses.length : isOver(p, s) ? 'X' : s.guesses.length}/${MAX_GUESSES}`,
+  summary: (p, s) => `${isSolved(p, s) ? s.guesses.length : isOver(p, s) ? 'X' : s.guesses.length}/${p.max}`,
 };
 
 export default game;

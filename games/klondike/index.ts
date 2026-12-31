@@ -22,10 +22,13 @@ const logic: GameLogic<KPuzzle, KState> = {
    * is shuffled with the shared PRNG. So every daily and every random puzzle can be won.
    */
   generate(seed, variant) {
-    const v = variant === 'draw3' ? 'draw3' : 'draw1';
+    const strict = variant === 'strict3';
+    // the strict level deals from the Draw 3 list, but not the deal Draw 3 gives for the same number
+    const v = strict || variant === 'draw3' ? 'draw3' : 'draw1';
     const list = dealList(v);
-    const deal = list[hashSeed(`klondike:${v}:${seed}`) % list.length]!;
-    return dealFrom(deal, v === 'draw3' ? 3 : 1, seed, v);
+    const deal = list[hashSeed(`klondike:${strict ? 'strict3' : v}:${seed}`) % list.length]!;
+    const p = dealFrom(deal, v === 'draw3' ? 3 : 1, seed, strict ? 'strict3' : v);
+    return strict ? { ...p, strict } : p;
   },
   initialState: initialKState,
   validate: (p, s): s is KState => wellFormed(p, s),

@@ -28,8 +28,11 @@
   import type { GameCtx, GameLogic, GameProps } from '../../../games/core/types';
   import { registry } from '../games/registry';
   import Cat from './Cat.svelte';
+  import ChallengeSheet from './ChallengeSheet.svelte';
   import GameIcon from './GameIcon.svelte';
   import Icon from './Icon.svelte';
+  import { levelsOf } from '../../../games/core/daily';
+  import { levelFor } from '../lib/challenge';
   import { fmtTime } from '../lib/format';
   import { haptic } from '../lib/haptics';
   import type { Plan } from '../lib/plan';
@@ -53,6 +56,8 @@
   let { plan: planProp }: { plan: Plan } = $props();
   const plan = untrack(() => planProp);
   const { meta, mode } = plan;
+  const levels = levelsOf(meta);
+  const levelLabel = meta.variants.find((v) => v.id === plan.variant)?.label ?? '';
 
   type AnyLogic = GameLogic<unknown, unknown>;
   /** How long opening a puzzle waits for the first server sync, so a second device sees the other one's progress. */
@@ -80,6 +85,7 @@
   let elapsed = $state(0);
   let infoOpen = $state(false);
   let doneOpen = $state(false);
+  let levelOpen = $state(false);
   let hidden = $state(typeof document !== 'undefined' && document.hidden);
   /**
    * A phone turned on its side (about 844 x 390): the boards would shrink to a dot matrix, and the
@@ -370,10 +376,16 @@
     infoOpen = false;
     doneOpen = false;
     // a finished puzzle is replaced in history, so Back does not walk through every puzzle played
-    navigate(playHref(plan.game, { seed: rollSeed(), variant: plan.variant }), { replace: done });
+    navigate(playHref(plan.game, { seed: rollSeed(), variant: nextLevel() }), { replace: done });
   }
-  function setVariant(v: string) {
-    navigate(playHref(plan.game, { seed: plan.seed, variant: v }), { replace: true });
+  /** Another random puzzle stays at this one's level; after a daily it is the level this player last chose. */
+  function nextLevel(): string {
+    return mode === 'random' && levels.some((v) => v.id === plan.variant) ? plan.variant : levelFor(meta, session?.profile.id);
+  }
+  function pickLevel() {
+    infoOpen = false;
+    doneOpen = false;
+    levelOpen = true;
   }
   const home = () => goHome();
 
@@ -461,9 +473,7 @@
     <div class="sub" data-testid="random-bar">
       <span class="seed" data-testid="seed-chip">#{plan.seed}</span>
       {#if meta.variants.length > 1}
-        <select aria-label="Variant" value={plan.variant} onchange={(e) => setVariant(e.currentTarget.value)} data-testid="variant-select">
-          {#each meta.variants as v (v.id)}<option value={v.id}>{v.label}</option>{/each}
-        </select>
+        <button type="button" class="chip level" aria-label={`Challenge: ${levelLabel}. Change it`} onclick={pickLevel} data-testid="level-chip"><Icon name="slider" size="18px" /> <span>{levelLabel}</span></button>
       {/if}
       <span class="spacer"></span>
       <button type="button" class="chip" onclick={copyLink} data-testid="copy-link"><Icon name="link" size="18px" /> Copy link</button>
@@ -523,6 +533,7 @@
   </p>
   <div class="actions" class:rowed={tableLayout}>
     {#if mode !== 'sandbox'}<button type="button" class="btn block" onclick={newRandom} data-testid="new-random"><Icon name="dice" /> New random puzzle</button>{/if}
+    {#if levels.length > 1}<button type="button" class="btn block" onclick={pickLevel} data-testid="change-level"><Icon name="slider" /> Choose the challenge</button>{/if}
     {#if mode === 'random'}<button type="button" class="btn block" onclick={copyLink} data-testid="info-copy-link"><Icon name="link" /> Copy link</button>{/if}
     <button type="button" class="btn block" onclick={home}><Icon name="home" /> Home</button>
   </div>
@@ -539,9 +550,12 @@
   <div class="actions" class:rowed={tableLayout}>
     <button type="button" class="btn primary block" onclick={share} data-testid="share"><Icon name="share" /> Share</button>
     {#if mode !== 'sandbox'}<button type="button" class="btn block" onclick={newRandom} data-testid="done-new-random"><Icon name="dice" /> New random puzzle</button>{/if}
+    {#if levels.length > 1 && !tableLayout}<button type="button" class="btn block" onclick={pickLevel} data-testid="done-change-level"><Icon name="slider" /> Choose the challenge</button>{/if}
     <button type="button" class="btn block" onclick={home} data-testid="done-home"><Icon name="home" /> Home</button>
   </div>
 </Sheet>
+
+<ChallengeSheet game={levelOpen ? meta : null} current={mode === 'random' ? plan.variant : undefined} onclose={() => (levelOpen = false)} replace={done} />
 
 <style>
   .shell {
@@ -625,14 +639,6 @@
   .spacer {
     flex: 1;
   }
-  select {
-    min-height: var(--tap);
-    border-radius: 12px;
-    border: 2px solid var(--border);
-    background: var(--surface);
-    font-weight: 700;
-    padding: 0 8px;
-  }
   .chip {
     min-height: var(--tap);
     padding: 0 12px;
@@ -643,6 +649,20 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+  }
+  /* a long level name shortens; it must not squeeze Copy link onto two lines */
+  .sub .chip {
+    flex: none;
+    white-space: nowrap;
+  }
+  .sub .level {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .level span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .chip:active {
     background: var(--surface-2);
@@ -682,7 +702,7 @@
   .shell.table .seed {
     display: none;
   }
-  .shell.table select {
+  .shell.table .level {
     order: 3;
     min-height: 36px;
     max-width: 140px;
@@ -713,8 +733,8 @@
     order: 7;
   }
   @media (orientation: landscape) and (max-height: 480px) and (min-aspect-ratio: 3/2), (max-width: 600px) {
-    /* upright and finished there is no room for the variant picker as well as the title, and nothing to pick for */
-    .shell.table.finished select {
+    /* upright and finished there is no room for the level button as well as the title, and nothing to pick for */
+    .shell.table.finished .level {
       display: none;
     }
     .shell.table .title {
@@ -724,7 +744,7 @@
     .shell.table .spacer {
       display: none;
     }
-    .shell.table select {
+    .shell.table .level {
       max-width: 120px;
     }
   }
@@ -764,9 +784,9 @@
       order: 2;
       white-space: nowrap;
     }
-    .shell.table select,
-    .shell.table.finished select {
-      display: inline-block;
+    .shell.table .level,
+    .shell.table.finished .level {
+      display: inline-flex;
       margin: 0;
       min-height: 34px;
     }

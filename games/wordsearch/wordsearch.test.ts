@@ -5,7 +5,7 @@ import { BLOCKED } from './blocklist';
 import { DIRS, lineBetween, snapPath } from './geometry';
 import { THEMES } from './themes';
 
-const VARIANTS = ['easy', 'normal', 'hard'] as const;
+const VARIANTS = ['easy', 'normal', 'hard', 'big', 'huge', 'giant'] as const;
 const seeds = (n: number) => Array.from({ length: n }, (_, i) => 10000 + ((i * 7919 + 13) % 90000));
 const rev = (s: string) => [...s].reverse().join('');
 
@@ -119,6 +119,36 @@ describe('generate', () => {
     expect(diagonal).toBeGreaterThan(100);
   });
 
+  it('the big grids use all eight directions every time, and the top two mostly go backwards or slanting', () => {
+    for (const v of ['big', 'huge', 'giant'] as const) {
+      let mean = 0;
+      let all = 0;
+      for (const seed of seeds(80)) {
+        const p = logic.generate(seed, v);
+        const used = new Set<string>();
+        for (const w of p.words) {
+          const dr = Math.sign(Math.floor(w.end / p.size) - Math.floor(w.start / p.size));
+          const dc = Math.sign((w.end % p.size) - (w.start % p.size));
+          used.add(`${dr},${dc}`);
+          all++;
+          if (!(dr === 0 && dc === 1) && !(dr === 1 && dc === 0)) mean++;
+        }
+        expect(used.size, `${v} ${seed}`).toBeGreaterThanOrEqual(7);
+      }
+      expect(mean / all, v).toBeGreaterThan(v === 'big' ? 0.7 : 0.82);
+    }
+  });
+
+  it('the big grids hide false starts: words that begin right and break off', () => {
+    let starts = 0;
+    for (const seed of seeds(20)) {
+      const p = logic.generate(seed, 'giant');
+      const all = lines(p.grid, p.size);
+      for (const w of p.words) if (w.word.length >= 6) starts += occurrences(all, w.word.slice(0, -2)) - 1;
+    }
+    expect(starts).toBeGreaterThan(20 * 5);
+  });
+
   it('genVersion 2 snapshots for 3 seeds', () => {
     expect(logic.genVersion).toBe(2); // bump this AND re-record the snapshots when generate() output changes
     const shot = (seed: number, v: string) => {
@@ -126,6 +156,7 @@ describe('generate', () => {
       return { theme: p.theme, size: p.size, rows: Array.from({ length: p.size }, (_, r) => p.grid.slice(r * p.size, (r + 1) * p.size)), words: p.words.map((w) => `${w.word}:${w.start}-${w.end}`) };
     };
     expect({ easy: shot(12345, 'easy'), normal: shot(48213, 'normal'), hard: shot(99999, 'hard') }).toMatchSnapshot();
+    expect({ big: shot(12345, 'big'), giant: shot(48213, 'giant') }).toMatchSnapshot();
   });
 });
 

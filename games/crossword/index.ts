@@ -1,6 +1,5 @@
 import type { GameLogic, ShareCtx } from '../core/types';
 import { generate } from './generate';
-import { SIZE } from './grid';
 import { meta } from './meta';
 import { initialState, isComplete, progress, validState } from './play';
 import type { CwPuzzle, CwState } from './types';
@@ -24,6 +23,7 @@ const game: GameLogic<CwPuzzle, CwState> = {
   share(p, s, ctx: ShareCtx) {
     const hints = s.hints === 0 ? 'No hints' : s.hints === 1 ? '1 hint' : `${s.hints} hints`;
     const rows: string[] = [];
+    const SIZE = p.size;
     for (let r = 0; r < SIZE; r++) {
       let line = '';
       for (let c = 0; c < SIZE; c++) {

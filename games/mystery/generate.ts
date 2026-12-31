@@ -41,10 +41,14 @@ export const VARIANTS: Record<string, VariantCfg> = {
   easy: { n: 4, k: 2, yesCap: 3, minClues: 4, maxClues: 9, maxDirect: 0.7, nameSize: 1, negMin: 0, weight: { yes: 2, no: 2.4, linked: 1.4, linkedNo: 2.4, order: 1.2, either: 1, nor: 1 } },
   normal: { n: 4, k: 3, yesCap: 1, minClues: 6, maxClues: 13, maxDirect: 0.45, nameSize: 2, negMin: 1, weight: { yes: 1, no: 2.4, linked: 2, linkedNo: 3, order: 2, either: 1.6, nor: 1.4 } },
   hard: { n: 5, k: 3, yesCap: 1, minClues: 9, maxClues: 19, maxDirect: 0.4, nameSize: 2, negMin: 1, weight: { yes: 1, no: 2.2, linked: 2, linkedNo: 3, order: 2, either: 1.6, nor: 1.4 } },
+  // nobody is simply placed: every clue ties two unknowns together, rules things out or gives an order
+  expert: { n: 5, k: 3, yesCap: 0, minClues: 8, maxClues: 19, maxDirect: 0.2, nameSize: 2, negMin: 1, weight: { yes: 0, no: 0.35, linked: 0.9, linkedNo: 3, order: 2.4, either: 2.4, nor: 2.2 } },
 };
 
 const CAT_LABEL: Record<CatKind, string> = { room: 'Where', item: 'Carrying', time: 'Seen at' };
 const MAX_ATTEMPTS = 12;
+/** Expert turns down about two cases in three, so it gets more goes before the quality bar is waived. */
+const EXPERT_ATTEMPTS = 48;
 
 export function clueKind(c: Clue): ClueKind {
   switch (c.t) {
@@ -300,9 +304,10 @@ export const lastBuild: BuildStats = { attempts: 0, clues: 0, fallback: false };
 
 export function generate(seed: number, variant: string): AlibiPuzzle {
   const v = VARIANTS[variant] ? variant : 'normal';
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+  const tries = v === 'expert' ? EXPERT_ATTEMPTS : MAX_ATTEMPTS;
+  for (let attempt = 0; attempt < tries; attempt++) {
     const s = attempt === 0 ? seed : hashSeed(`alibi:${seed}:${attempt}`);
-    const last = attempt === MAX_ATTEMPTS - 1;
+    const last = attempt === tries - 1;
     const res = tryBuild(s, v, last);
     if (res) {
       lastBuild.attempts = attempt + 1;

@@ -18,5 +18,9 @@ Clues (added later) are written for this project.
 
 `clues.json` (3,900 words, two clues each: plain and trickier) was written for this project in 2026 by Claude
 (Anthropic) from the word list, then edited by hand for ambiguity and tone. The clues are original wording, with no text
-taken from any published crossword or dictionary. They are released with the rest of the project. The fill list is
-exactly the keys of `clues.json`.
+taken from any published crossword or dictionary. They are released with the rest of the project. The 5x5 fill
+list is exactly the keys of `clues.json`.
+
+`clues-long.json` (833 words of six and seven letters, two clues each) was written for this project by Claude (Anthropic)
+on 2026-12-31 for the 7x7 and 9x9 grids. The words are everyday English, chosen by hand and checked against the ENABLE list
+(public domain) and the blocklist above. The 5x5 grids do not use them.

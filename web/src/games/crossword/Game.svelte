@@ -140,14 +140,14 @@
 
   const cellLabel = (i: number): string => {
     const ch = st.g[i];
-    return `Row ${Math.floor(i / 5) + 1}, column ${(i % 5) + 1}, ${ch === '.' ? 'empty' : (ch as string).toUpperCase()}`;
+    return `Row ${Math.floor(i / puzzle.size) + 1}, column ${(i % puzzle.size) + 1}, ${ch === '.' ? 'empty' : (ch as string).toUpperCase()}`;
   };
 </script>
 
 <svelte:window onkeydown={physical} />
 
-<div class="cw" data-testid="crossword">
-  <Board cols={5} gap={4} label="Crossword grid">
+<div class="cw" class:big={puzzle.size > 5} style="--n:{puzzle.size}" data-testid="crossword" data-size={puzzle.size}>
+  <Board cols={puzzle.size} gap={puzzle.size > 5 ? 3 : 4} label="Crossword grid">
     <div class="grid cw-grid" style="display: contents">
       {#each puzzle.solution.split('') as sol, i (i)}
         {#if sol === '#'}
@@ -165,7 +165,7 @@
             class:pop={popping.includes(i)}
             class:win={ctx.done}
             class:shake={shake > 0 && st.f[i] === 'x'}
-            style="--d:{Math.floor(i / 5) + (i % 5)}"
+            style="--d:{Math.floor(i / puzzle.size) + (i % puzzle.size)}"
             aria-label={cellLabel(i)}
             aria-current={i === nav.sel ? 'true' : undefined}
             data-testid="cell-{i}"
@@ -258,7 +258,7 @@
     color: var(--text);
     font-family: var(--font-display);
     font-weight: 600;
-    font-size: clamp(1.3rem, 11cqmin, 3rem);
+    font-size: clamp(0.95rem, calc(55cqmin / var(--n)), 3rem);
     text-transform: uppercase;
     overflow: hidden;
     transition:
@@ -321,7 +321,7 @@
     top: 3px;
     left: 6px;
     font-family: var(--font);
-    font-size: clamp(0.7rem, 3.6cqmin, 0.88rem);
+    font-size: clamp(0.7rem, calc(18cqmin / var(--n)), 0.88rem);
     font-weight: 800;
     line-height: 1;
     opacity: 0.8;
@@ -330,6 +330,19 @@
   .ch {
     line-height: 1;
     margin-top: 0.12em;
+  }
+  /* more, smaller cells: thinner lines, rounder numbers of pixels, and the clue number tucked into the corner */
+  .big .cell {
+    border-width: 1.5px;
+    border-radius: 9px;
+  }
+  .big .num {
+    top: 2px;
+    left: 3px;
+    font-size: clamp(0.56rem, calc(20cqmin / var(--n)), 0.8rem);
+  }
+  .big .ch {
+    margin-top: 0.22em;
   }
   .ch.typed {
     animation: type 0.14s ease-out;
@@ -479,6 +492,9 @@
 
   /* short phones: give the height back to the grid so its cells stay near the 44 px tap size */
   @media (max-height: 700px) {
+    .big :global(.wrap) {
+      padding: 2px 8px;
+    }
     .tools {
       padding-bottom: 2px;
     }

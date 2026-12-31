@@ -36,13 +36,23 @@ interface Spec {
   size: number;
   count: number;
   dirs: readonly number[];
+  /** Deal the directions out of a shuffled bag of `dirs`, so every one of them turns up in every grid. */
+  bag?: boolean;
+  /** False starts hidden among the filler: a listed word that breaks off before its last letter or two. */
+  decoys?: number;
 }
 
-/** Easy: right and down. Normal: adds both diagonals. Hard: adds every reversed direction. */
+/** Mostly backwards and diagonal: right and down are one chance in fourteen each. */
+const MEAN = [0, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7];
+
+/** Easy: right and down. Normal: adds both diagonals. The rest use all eight directions. ('hard' is the retired 12 by 12.) */
 export const SPECS: Readonly<Record<string, Spec>> = {
   easy: { size: 10, count: 8, dirs: [0, 1] },
   normal: { size: 12, count: 10, dirs: [0, 1, 2, 3] },
   hard: { size: 12, count: 12, dirs: [0, 1, 2, 3, 4, 5, 6, 7] },
+  big: { size: 15, count: 18, dirs: [0, 1, 2, 3, 4, 5, 6, 7], bag: true, decoys: 6 },
+  huge: { size: 18, count: 22, dirs: MEAN, bag: true, decoys: 14 },
+  giant: { size: 20, count: 25, dirs: MEAN, bag: true, decoys: 26 },
 };
 
 /** Filler letter pool: roughly English letter frequencies, so the grid reads like text, not noise. */
@@ -91,6 +101,7 @@ function place(r: Rng, words: readonly string[], spec: Spec): { cells: string[];
   const cells: string[] = new Array<string>(size * size).fill('');
   const mask: boolean[] = new Array<boolean>(size * size).fill(false);
   const placed: Placement[] = [];
+  let bag: number[] = [];
   for (const w of words) {
     const W = w.toUpperCase();
     const options: [number, number, number][] = [];
@@ -106,8 +117,10 @@ function place(r: Rng, words: readonly string[], spec: Spec): { cells: string[];
       return true;
     };
     let chosen: [number, number, number] | null = null;
+    if (spec.bag && bag.length === 0) bag = r.shuffle(spec.dirs);
+    const dealt = spec.bag ? bag.pop()! : -1;
     for (let t = 0; t < 120 && !chosen; t++) {
-      const d = r.pick(spec.dirs);
+      const d = dealt >= 0 ? dealt : r.pick(spec.dirs);
       const row = r.int(size);
       const col = r.int(size);
       if (fits(d, row, col)) chosen = [d, row, col];
@@ -129,6 +142,30 @@ function place(r: Rng, words: readonly string[], spec: Spec): { cells: string[];
   return { cells, mask, placed };
 }
 
+/** Write false starts into the empty cells. They are filler like any other: a later re-roll may change them. */
+function addDecoys(r: Rng, words: readonly string[], spec: Spec, cells: string[]): void {
+  const { size } = spec;
+  const long = words.filter((w) => w.length >= 5);
+  if (long.length === 0) return;
+  for (let n = 0; n < (spec.decoys ?? 0); n++) {
+    const w = r.pick(long).toUpperCase();
+    const part = w.slice(0, w.length - 1 - r.int(2));
+    for (let t = 0; t < 40; t++) {
+      const [dr, dc] = DIRS[r.int(DIRS.length)]!;
+      const row = r.int(size);
+      const col = r.int(size);
+      const er = row + dr * (part.length - 1);
+      const ec = col + dc * (part.length - 1);
+      if (er < 0 || er >= size || ec < 0 || ec >= size) continue;
+      const line = Array.from(part, (_, k) => (row + dr * k) * size + col + dc * k);
+      // it may lean on one letter already there, not lie along a word
+      if (line.some((i, k) => cells[i] !== '' && cells[i] !== part[k]) || line.filter((i) => cells[i] !== '').length > 1) continue;
+      line.forEach((i, k) => (cells[i] = part[k]!));
+      break;
+    }
+  }
+}
+
 /** One full attempt: place, fill, then re-roll filler cells until nothing unwanted is left. Null = start over. */
 function attempt(r: Rng, words: readonly string[], spec: Spec): { grid: string[]; placed: Placement[] } | null {
   const p = place(r, words, spec);
@@ -136,7 +173,8 @@ function attempt(r: Rng, words: readonly string[], spec: Spec): { grid: string[]
   const { cells, mask, placed } = p;
   const listed = new Set(words);
   const owned = new Set(placed.map((x) => `${x.word.toLowerCase()}:${Math.min(x.start, x.end)}:${Math.max(x.start, x.end)}`));
-  for (let i = 0; i < cells.length; i++) if (!mask[i]) cells[i] = POOL[r.int(POOL.length)]!;
+  if (spec.decoys) addDecoys(r, words, spec, cells);
+  for (let i = 0; i < cells.length; i++) if (cells[i] === '') cells[i] = POOL[r.int(POOL.length)]!;
   for (let round = 0; round < 60; round++) {
     const bad = findHits(cells, spec.size, listed).filter((h) => h.blocked || !owned.has(`${h.word}:${h.a}:${h.b}`));
     if (bad.length === 0) return { grid: cells, placed };

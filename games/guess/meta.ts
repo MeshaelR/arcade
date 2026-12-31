@@ -6,12 +6,16 @@ export const meta: GameMeta = {
   name: 'Five',
   icon: '🔤',
   kind: 'puzzle',
-  // One variant: hard mode is a switch stored in the game state (it can only be flipped before the first guess).
-  variants: [{ id: 'normal', label: 'Standard' }],
+  // In Standard, hard mode is a switch stored in the game state (it can only be flipped before the first guess).
+  variants: [
+    { id: 'normal', label: 'Standard', note: 'Six tries. Hard mode is up to you.' },
+    { id: 'hard', label: 'Hard', note: 'Six tries, and every letter you find must be used.' },
+    { id: 'expert', label: 'Expert', note: 'Hard mode, with only five tries.' },
+  ],
   dailyVariant: 'normal',
   // the last row takes about 1.1 s to flip, and a win bounces after that
   completeDelayMs: 1700,
-  blurb: 'Guess the five-letter word in six tries.',
+  blurb: 'Guess the five-letter word before your tries run out.',
   howTo: [
     'Green: the letter is right where you put it.',
     'Yellow: the letter is in the word, but somewhere else.',

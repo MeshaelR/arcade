@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import bank from './clues.json' with { type: 'json' };
+import longBank from './clues-long.json' with { type: 'json' };
 import { dailySeed } from '../core/daily';
 import game from './index';
 import { bankSize, clueOf, sameRoot } from './generate';
-import { EXTENDED, OPEN_GRID, PATTERNS, PRIMARY, SIZE, patternProblem, slotsOf } from './grid';
+import { EXTENDED, MAXI, MIDI, OPEN_GRID, PATTERNS, PRIMARY, SIZE, patternProblem, slotsOf } from './grid';
 import * as play from './play';
 import type { CwPuzzle, CwState } from './types';
 
@@ -15,20 +16,22 @@ const gen = (seed: number) => game.generate(seed, 'mini');
 const SEEDS_1000 = Array.from({ length: 1000 }, (_, i) => 100_000 + i * 7);
 
 /** Everything a grid must satisfy, checked from the finished puzzle alone. */
-function problems(p: CwPuzzle): string[] {
+function problems(p: CwPuzzle, set: readonly string[] = PATTERNS, size = 5, maxBlocks = 8): string[] {
   const out: string[] = [];
+  const n = size * size;
+  if (p.size !== size || p.solution.length !== n || p.nums.length !== n) out.push('size');
   const pat = [...p.solution].map((c) => (c === '#' ? '#' : '.')).join('');
-  if (patternProblem(pat)) out.push(`pattern: ${patternProblem(pat)}`);
-  if (!PATTERNS.includes(pat) || PATTERNS[p.pattern] !== pat) out.push('pattern not from the fixed set');
+  if (patternProblem(pat, size)) out.push(`pattern: ${patternProblem(pat, size)}`);
+  if (!set.includes(pat) || set[p.pattern] !== pat) out.push('pattern not from the fixed set');
   const blocks = [...pat].filter((c) => c === '#').length;
-  if (blocks > 8 || blocks % 2) out.push(`odd block count ${blocks}`);
+  if (blocks > maxBlocks || (size === 5 && blocks % 2)) out.push(`odd block count ${blocks}`);
   if (/[^a-z#]/.test(p.solution)) out.push('bad solution chars');
   const slots = slotsOf(pat);
   if (p.entries.length !== slots.length) out.push('entry count');
   const seen = new Set<string>();
-  const cover = new Array<number>(25).fill(0);
+  const cover = new Array<number>(n).fill(0);
   for (const e of p.entries) {
-    const step = e.dir === 0 ? 1 : SIZE;
+    const step = e.dir === 0 ? 1 : size;
     let word = '';
     for (let k = 0; k < e.len; k++) {
       word += p.solution[e.start + k * step];
@@ -41,13 +44,13 @@ function problems(p: CwPuzzle): string[] {
     const pair = clueOf(e.answer);
     if (!pair) out.push(`word not in clue bank: ${e.answer}`);
     else if (!pair.includes(e.clue)) out.push(`clue is not one of the bank's: ${e.answer}`);
-    if (e.clue.length === 0 || e.clue.length > 45) out.push(`clue length ${e.clue.length}`);
+    if (e.clue.length === 0 || e.clue.length > (size === 5 ? 45 : 52)) out.push(`clue length ${e.clue.length}`);
     if (new RegExp(String.raw`\b${e.answer}`, 'i').test(e.clue)) out.push(`clue contains answer ${e.answer}`);
     if (p.nums[e.start] !== e.num || e.num < 1) out.push('numbering');
   }
   const answers = [...seen];
   for (const [i, a] of answers.entries()) for (const b of answers.slice(i + 1)) if (sameRoot(a, b)) out.push(`same root ${a}/${b}`);
-  for (let i = 0; i < 25; i++) if (p.solution[i] !== '#' && cover[i] !== 2) out.push(`cell ${i} not checked both ways`);
+  for (let i = 0; i < n; i++) if (p.solution[i] !== '#' && cover[i] !== 2) out.push(`cell ${i} not checked both ways`);
   const nums = p.entries.filter((e) => e.dir === 0).map((e) => e.num);
   if (nums.some((n, i) => i > 0 && n <= (nums[i - 1] as number))) out.push('across order');
   return out;
@@ -409,5 +412,84 @@ describe('clue bank', () => {
       }
     }
     expect(bad).toEqual([]);
+  });
+});
+
+describe.each([
+  ['midi', 7, MIDI, 20],
+  ['maxi', 9, MAXI, 24],
+] as const)('the bigger grid %s', (variant, size, set, maxBlocks) => {
+  it('every pattern is valid', () => {
+    for (const p of set) {
+      expect(patternProblem(p, size), p).toBeNull();
+      expect([...p].filter((c) => c === '#').length).toBeLessThanOrEqual(maxBlocks);
+    }
+  });
+  it('1,000 seeds yield valid, fully clued grids, quickly, from every pattern', { timeout: 120_000 }, () => {
+    game.generate(1, variant);
+    const used = new Set<string>();
+    const bad: string[] = [];
+    let worst = 0;
+    let long = 0;
+    let sly = 0;
+    let clues = 0;
+    for (const seed of SEEDS_1000) {
+      const t = performance.now();
+      const p = game.generate(seed, variant);
+      worst = Math.max(worst, performance.now() - t);
+      used.add(set[p.pattern] as string);
+      const pr = problems(p, set, size, maxBlocks);
+      if (pr.length) bad.push(`${seed}: ${pr.join('; ')}`);
+      if (p.entries.some((e) => e.len >= 6)) long++;
+      for (const e of p.entries) {
+        clues++;
+        if (clueOf(e.answer)![1] === e.clue) sly++;
+      }
+    }
+    expect(bad).toEqual([]);
+    expect(used.size).toBe(new Set(set).size);
+    console.log(`crossword ${variant}: slowest ${worst.toFixed(1)} ms, ${long} of 1,000 with a word of 6 or 7, ${Math.round((100 * sly) / clues)}% tricky clues`);
+    expect(worst).toBeLessThan(400);
+    expect(long).toBeGreaterThan(400);
+    if (variant === 'maxi') expect(sly).toBe(clues);
+    else expect(sly / clues).toBeGreaterThan(0.5);
+  });
+  it('is deterministic, plays to the end, and round-trips its state', () => {
+    const p = game.generate(48213, variant);
+    expect(game.generate(48213, variant)).toEqual(p);
+    let s = game.initialState(p);
+    expect(s.g).toHaveLength(size * size);
+    expect(game.validate!(p, JSON.parse(JSON.stringify(s)))).toBe(true);
+    expect(game.validate!(gen(48213), s)).toBe(false); // a mini's save is not a 7x7's
+    for (let i = 0; i < p.solution.length; i++) {
+      if (p.solution[i] !== '#') s = play.typeLetter(p, { ...s, sel: i }, p.solution[i] as string);
+    }
+    expect(game.isComplete(p, s)).toBe(true);
+    expect(game.share(p, s, { mode: 'random', seed: 48213, variant, timeMs: 5000 }).split('\n').filter((l) => /[⬛🟩]/u.test(l))).toHaveLength(size);
+  });
+});
+
+describe('dailies at 7x7', () => {
+  it('a year of them repeats a grid a handful of times at most', { timeout: 60_000 }, () => {
+    const grids = new Set<string>();
+    for (let d = 0; d < 365; d++) grids.add(game.generate(dailySeed('crossword', new Date(Date.UTC(2027, 0, 1 + d)).toISOString().slice(0, 10)), 'midi').solution);
+    expect(grids.size).toBeGreaterThanOrEqual(358);
+  });
+});
+
+describe('the long words', () => {
+  it('are six or seven letters, not in the short bank, with two different clues that do not give the word away', () => {
+    const long = longBank as unknown as Record<string, [string, string]>;
+    expect(Object.keys(long).length).toBeGreaterThan(800);
+    for (const [w, pair] of Object.entries(long)) {
+      expect(w).toMatch(/^[a-z]{6,7}$/);
+      expect(w in bank, w).toBe(false);
+      expect(pair, w).toHaveLength(2);
+      expect(pair[0], w).not.toBe(pair[1]);
+      for (const c of pair) {
+        expect(c.length, `${w}: ${c}`).toBeLessThanOrEqual(52);
+        expect(c.toLowerCase().includes(w), `${w}: ${c}`).toBe(false);
+      }
+    }
   });
 });

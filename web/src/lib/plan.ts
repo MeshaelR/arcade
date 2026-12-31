@@ -1,4 +1,4 @@
-import { dailySeed } from '../../../games/core/daily';
+import { dailySeed, dailyVariantOn } from '../../../games/core/daily';
 import type { GameMeta, PlayMode } from '../../../games/core/types';
 import { getMeta } from '../../../games/meta';
 import { dailyKey, randomKey, sandboxKey } from './types';
@@ -26,5 +26,5 @@ export function resolvePlan(game: string, seedParam: number | null, variantParam
     const variant = variantParam && meta.variants.some((v) => v.id === variantParam) ? variantParam : meta.dailyVariant;
     return { meta, game, mode: 'random', seed: seedParam, variant, key: randomKey(game, variant, seedParam) };
   }
-  return { meta, game, mode: 'daily', day: today, seed: dailySeed(game, today), variant: meta.dailyVariant, key: dailyKey(game, today) };
+  return { meta, game, mode: 'daily', day: today, seed: dailySeed(game, today), variant: dailyVariantOn(meta, today), key: dailyKey(game, today) };
 }

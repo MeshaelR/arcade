@@ -215,7 +215,7 @@ test('a physical keyboard works on desktop and the finished share text is the em
   const text = raw.split(String.fromCharCode(13)).join(''); // Windows adds CRLF
   if (text) {
     const rows = feedback(first, answer).map((m) => ['⬛', '🟨', '🟩'][m]).join('');
-    expect(text.split('\n')[0]).toBe(`🔤 Five · #${seed}`);
+    expect(text.split('\n')[0]).toBe(`🔤 Five · Standard · #${seed}`);
     expect(text.split('\n')[1]).toBe('2/6*');
     expect(text).toContain(rows);
     expect(text).toContain('🟩🟩🟩🟩🟩');

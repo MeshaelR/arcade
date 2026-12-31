@@ -1,5 +1,6 @@
 /** Grid geometry: the fixed block patterns, slot extraction and clue numbering. Pure, no data imports. */
 
+/** The mini's side; the bigger grids say theirs (CwPuzzle.size). */
 export const SIZE = 5;
 export const CELLS = SIZE * SIZE;
 
@@ -34,6 +35,51 @@ export const OPEN_GRID = '.'.repeat(CELLS);
 
 export const PATTERNS: readonly string[] = [...PRIMARY, ...EXTENDED];
 
+/**
+ * The bigger grids: a hand-picked rotation out of all symmetric patterns (347 at 7x7, 4,551 at 9x9 with entries of 3 to 7),
+ * chosen for how often they fill with this vocabulary and for having long entries across the middle.
+ */
+const RINGS = '...#.../...#.../......./##...##/......./...#.../...#...';
+const STAIRS = '###..../###..../##...../...#.../.....##/....###/....###';
+const STAIRS_BACK = '....###/....###/.....##/...#.../##...../###..../###....';
+/** A pattern listed more than once comes up more often: those are the ones with thousands of possible fills, so the dailies
+ * rarely repeat (about two a year in a simulation). */
+export const MIDI: readonly string[] = [
+  RINGS,
+  STAIRS,
+  '####.../###..../##...../......./.....##/....###/...####',
+  '###...#/##...../##...../...#.../.....##/.....##/#...###',
+  RINGS,
+  '###..../###..../##...../#.....#/.....##/....###/....###',
+  '#...###/#...###/......./...#.../......./###...#/###...#',
+  STAIRS_BACK,
+  '####.../###..../###..../......./....###/....###/...####',
+  RINGS,
+  '###...#/###..../#....../...#.../......#/....###/#...###',
+  '##...##/.....##/.....##/...#.../##...../##...../##...##',
+  STAIRS,
+  '###..../###..../##...../##...##/.....##/....###/....###',
+  RINGS,
+  '####.../###..../#....../#.....#/......#/....###/...####',
+  STAIRS_BACK,
+  '###..../##...../##...../...#.../.....##/.....##/....###',
+].map(flat);
+
+export const MAXI: readonly string[] = [
+  '...###.../....#..../....#..../##.....##/###...###/##.....##/....#..../....#..../...###...',
+  '...###.../....##.../....#..../#.......#/###...###/#.......#/....#..../...##..../...###...',
+  '...###.../...##..../...#...../#.......#/###...###/#.......#/.....#.../....##.../...###...',
+  '...###.../....##.../.....#.../##......#/###...###/#......##/...#...../...##..../...###...',
+  '...###.../...##..../....#..../##......#/###...###/#......##/....#..../....##.../...###...',
+  '...###.../....##.../....##.../##......./###...###/.......##/...##..../...##..../...###...',
+  '...###.../...##..../...##..../.......##/###...###/##......./....##.../....##.../...###...',
+  '....##.../....##.../....#..../###....##/##.....##/##....###/....#..../...##..../...##....',
+  '...###.../....#..../....#..../#.....###/###...###/###.....#/....#..../....#..../...###...',
+  '...###.../...##..../...#...../......###/###...###/###....../.....#.../....##.../...###...',
+  '...###.../....##.../....##.../###....../##.....##/......###/...##..../...##..../...###...',
+  '....##.../....##.../....#..../###.....#/###...###/#.....###/....#..../...##..../...##....',
+].map(flat);
+
 function flat(p: string): string {
   return p.replaceAll('/', '');
 }
@@ -47,7 +93,7 @@ export interface Slot {
 }
 
 /** Maximal white runs of length >= 2, across then down (row-major order). Runs of 1 are not slots. */
-export function slotsOf(pattern: string): Slot[] {
+export function slotsOf(pattern: string, SIZE = Math.round(Math.sqrt(pattern.length))): Slot[] {
   const out: Slot[] = [];
   for (const dir of [0, 1] as const) {
     for (let a = 0; a < SIZE; a++) {
@@ -66,8 +112,9 @@ export function slotsOf(pattern: string): Slot[] {
 }
 
 /** Why a pattern is not a valid mini grid, or null when it is. */
-export function patternProblem(pattern: string): string | null {
-  if (pattern.length !== CELLS || /[^#.]/.test(pattern)) return 'not 25 cells of # and .';
+export function patternProblem(pattern: string, SIZE = 5): string | null {
+  const CELLS = SIZE * SIZE;
+  if (pattern.length !== CELLS || /[^#.]/.test(pattern)) return `not ${CELLS} cells of # and .`;
   for (let i = 0; i < CELLS; i++) if ((pattern[i] === '#') !== (pattern[CELLS - 1 - i] === '#')) return 'not symmetric';
   const white = [...pattern].flatMap((c, i) => (c === '#' ? [] : [i]));
   if (white.length === 0) return 'no letters';
@@ -100,10 +147,10 @@ export function patternProblem(pattern: string): string | null {
 }
 
 /** Clue numbers: a cell that starts an entry gets the next number in reading order, others 0. */
-export function numbering(slots: readonly Slot[]): number[] {
+export function numbering(slots: readonly Slot[], cells = CELLS): number[] {
   const starts = new Set(slots.map((s) => s.start));
-  const nums = new Array<number>(CELLS).fill(0);
+  const nums = new Array<number>(cells).fill(0);
   let n = 0;
-  for (let i = 0; i < CELLS; i++) if (starts.has(i)) nums[i] = ++n;
+  for (let i = 0; i < cells; i++) if (starts.has(i)) nums[i] = ++n;
   return nums;
 }

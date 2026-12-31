@@ -7,11 +7,12 @@ export const meta: GameMeta = {
   icon: '🕷️',
   kind: 'puzzle',
   variants: [
-    { id: 's1', label: '1 suit' },
-    { id: 's2', label: '2 suits' },
-    { id: 's4', label: '4 suits' },
+    { id: 's1', label: '1 suit', note: 'All spades. The relaxed classic.' },
+    { id: 's2', label: '2 suits', note: 'Spades and hearts. Mixed runs will not move together.' },
+    { id: 's4', label: '4 suits', note: 'Every suit in play. A real test of patience.' },
   ],
-  dailyVariant: 's2',
+  dailyVariant: 's1',
+  dailyWas: [{ variant: 's2', before: '2027-01-01' }],
   blurb: 'Solitaire with two decks: build runs from King down to Ace in one suit. Clear all eight to win. Every deal has a winning line.',
   howTo: [
     'Drag a card, or the run on top of it, onto another column.',

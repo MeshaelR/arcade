@@ -7,8 +7,9 @@ export const meta: GameMeta = {
   icon: '🃏',
   kind: 'puzzle',
   variants: [
-    { id: 'draw1', label: 'Draw 1' },
-    { id: 'draw3', label: 'Draw 3' },
+    { id: 'draw1', label: 'Draw 1', note: 'One card at a time from the stock.' },
+    { id: 'draw3', label: 'Draw 3', note: 'Three at a time, and only the top one plays.' },
+    { id: 'strict3', label: 'No undo', note: 'Draw 3 with no undo and no hints. Every move counts.' },
   ],
   dailyVariant: 'draw1',
   blurb: 'Classic solitaire: build the four suits up from ace to king. Every deal here can be won.',

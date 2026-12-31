@@ -9,6 +9,10 @@ export type KeyMark = 'ok' | 'near' | 'miss';
 
 export interface GuessPuzzle {
   answer: string;
+  /** Tries allowed. */
+  max: number;
+  /** The level insists on hard mode: the switch is on and stays on. */
+  forced: boolean;
 }
 export interface GuessState {
   /** Submitted guesses, lower case, oldest first. */
@@ -78,7 +82,7 @@ export function hardViolation(guesses: readonly string[], next: string, answer: 
 }
 
 export const isSolved = (p: GuessPuzzle, s: GuessState): boolean => s.guesses[s.guesses.length - 1] === p.answer;
-export const isOver = (p: GuessPuzzle, s: GuessState): boolean => isSolved(p, s) || s.guesses.length >= MAX_GUESSES;
+export const isOver = (p: GuessPuzzle, s: GuessState): boolean => isSolved(p, s) || s.guesses.length >= p.max;
 
 export type Submit = { ok: true; state: GuessState } | { ok: false; reason: string };
 

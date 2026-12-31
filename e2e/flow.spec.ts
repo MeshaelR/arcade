@@ -81,15 +81,23 @@ test('random puzzles: seed in the URL, variant picker, copy link, new random', a
   await page.goto('/play/demo?seed=48213&v=b');
   await expect(page.getByTestId('seed-chip')).toHaveText('#48213');
   await expect(page.getByTestId('stub-seed')).toHaveText('48213');
-  await expect(page.getByTestId('variant-select')).toHaveValue('b');
-  await page.getByTestId('variant-select').selectOption('a');
-  await expect(page).toHaveURL(/seed=48213&v=a/);
+  // the level button opens the slider at this puzzle's level; Play starts a new puzzle at the level chosen
+  await expect(page.getByTestId('level-chip')).toContainText('Variant B');
+  await page.getByTestId('level-chip').click();
+  await expect(page.getByTestId('challenge-level')).toHaveText('Variant B');
+  await page.getByTestId('challenge-slider').fill('0');
+  await expect(page.getByTestId('challenge-level')).toHaveText('Variant A');
+  await page.getByTestId('challenge-play').click();
+  await expect(page).toHaveURL(/\/play\/demo\?seed=\d{5}&v=a/);
+  await expect(page.getByTestId('level-chip')).toContainText('Variant A');
   await page.getByTestId('shell-info').click();
   await page.getByTestId('new-random').click();
   await expect(page).toHaveURL(/\/play\/demo\?seed=\d{5}&v=a/);
   await expect(page.getByTestId('seed-chip')).not.toHaveText('#48213');
   await page.getByTestId('shell-home').click();
   await page.getByTestId('random-demo').click();
+  await expect(page.getByTestId('challenge-level')).toHaveText('Variant A'); // remembered
+  await page.getByTestId('challenge-play').click();
   await expect(page).toHaveURL(/\/play\/demo\?seed=\d{5}&v=a/);
   // unfinished random puzzles show up under Continue
   await page.getByTestId('stub-tap').click();

@@ -3,9 +3,17 @@
  * game agents do not edit it. Pure TypeScript: no DOM, no Date, no Math.random.
  */
 
+/** One level of a game. A game lists them easiest first: that order is the challenge slider. */
 export interface Variant {
   id: string;
   label: string;
+  /** Optional. One short line under the slider: what this level is like. */
+  note?: string;
+  /**
+   * A level no longer offered (the slider skips it). It stays listed so saves, results and links made with it still
+   * open; never delete a variant that has been released.
+   */
+  retired?: boolean;
 }
 
 export interface Score {
@@ -37,6 +45,11 @@ export interface GameMeta {
   kind: GameKind;
   variants: Variant[];
   dailyVariant: string;
+  /**
+   * Optional. What the daily's level used to be: days before `before` (YYYY-MM-DD) were played at `variant`. Put the
+   * changeover at a coming midnight, so a daily somebody has begun never changes under them. Oldest first.
+   */
+  dailyWas?: { variant: string; before: string }[];
   blurb: string;
   /** Optional. How to play, one short sentence per line: the info sheet shows it as a list under the blurb. */
   howTo?: string[];

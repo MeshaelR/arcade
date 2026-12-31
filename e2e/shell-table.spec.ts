@@ -90,7 +90,7 @@ for (const { w, h } of sizes) {
       await expect(page.getByTestId('kl-board')).toBeVisible();
       await expectOneRow(page, w);
       await expect(page.getByTestId('seed-chip')).toHaveText(`#${LONG_SEED}`);
-      await expect(page.getByTestId('variant-select')).toBeVisible();
+      await expect(page.getByTestId('level-chip')).toBeVisible();
     });
 
     test('a finished random game: Solved once, the time once, nothing wrapped', async ({ page }) => {
@@ -144,7 +144,7 @@ test.describe('upright on a small phone', () => {
     await expect(page.getByTestId('kl-board')).toBeVisible();
     const top = (await page.getByTestId('shell-top').boundingBox())!;
     expect(top.height).toBeLessThanOrEqual(56);
-    for (const id of ['shell-home', 'variant-select', 'shell-timer', 'shell-info']) {
+    for (const id of ['shell-home', 'level-chip', 'shell-timer', 'shell-info']) {
       const b = (await page.getByTestId(id).boundingBox())!;
       expect(b.y, id).toBeGreaterThanOrEqual(top.y - 0.5);
       expect(b.y + b.height, id).toBeLessThanOrEqual(top.y + top.height + 0.5);
@@ -332,10 +332,14 @@ test.describe('history on a desktop window', () => {
     await page.getByTestId('shell-home').click();
     await expect(page.getByTestId('tiles')).toBeVisible();
     await isTable(false);
-    // the variant select of a table game, and New random puzzle, keep the wide layout
+    // the level button of a table game, and New random puzzle, keep the wide layout
     await page.goto(`/play/klondike?seed=${SEED}&v=draw1`);
     await isTable(true);
-    await page.getByTestId('variant-select').selectOption('draw3');
+    await page.getByTestId('level-chip').click();
+    await page.getByTestId('challenge-slider').fill('1');
+    await expect(page.getByTestId('challenge-level')).toHaveText('Draw 3');
+    await page.getByTestId('challenge-play').click();
+    await expect(page).toHaveURL(/v=draw3/);
     await isTable(true);
     await page.getByTestId('shell-info').click();
     await page.getByTestId('new-random').click();

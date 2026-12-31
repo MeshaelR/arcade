@@ -12,9 +12,11 @@ export interface CwEntry {
 export interface CwPuzzle {
   seed: number;
   variant: string;
-  /** Index into PATTERNS of the block pattern that finally filled. */
+  /** Cells along one side: 5, 7 or 9. */
+  size: number;
+  /** Index into the level's pattern list (grid.ts) of the block pattern that finally filled. */
   pattern: number;
-  /** 25 chars: a-z, '#' for a block. */
+  /** size * size chars: a-z, '#' for a block. */
   solution: string;
   /** Across entries first, then down, each in clue-number order. */
   entries: CwEntry[];
@@ -23,9 +25,9 @@ export interface CwPuzzle {
 }
 
 export interface CwState {
-  /** 25 chars: a-z typed or revealed, '.' empty, '#' block. */
+  /** size * size chars: a-z typed or revealed, '.' empty, '#' block. */
   g: string;
-  /** 25 chars: '.' normal, 'r' revealed (locked), 'x' checked wrong (clears when edited). */
+  /** size * size chars: '.' normal, 'r' revealed (locked), 'x' checked wrong (clears when edited). */
   f: string;
   sel: number;
   dir: 0 | 1;

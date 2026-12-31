@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import type { GameProps } from '../../../../games/core/types';
-  import { MAX_GUESSES, WORD_LEN, feedback, isOver, isSolved, keyMarks, setHard, submitGuess } from '../../../../games/guess/rules';
+  import { WORD_LEN, feedback, isOver, isSolved, keyMarks, setHard, submitGuess } from '../../../../games/guess/rules';
   import type { GuessPuzzle, GuessState, Mark } from '../../../../games/guess/rules';
   import Keyboard from '../../components/Keyboard.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -34,7 +34,7 @@
   /** The keyboard learns a guess only after its tiles have turned over. */
   const keyStates = $derived(keyMarks(puzzle.answer, revealRow === null ? guesses : guesses.filter((_, i) => i !== revealRow)));
   const rows = $derived(
-    Array.from({ length: MAX_GUESSES }, (_, r) => {
+    Array.from({ length: puzzle.max }, (_, r) => {
       const word = guesses[r];
       const letters = word ?? (r === guesses.length && !over ? cur : '');
       return { letters, marks: word !== undefined ? (marks[r] as Mark[]) : null, active: word === undefined && r === guesses.length && !over };
@@ -101,7 +101,7 @@
   function toggleHard(e: MouseEvent & { currentTarget: HTMLButtonElement }) {
     // a pointer click leaves focus on the switch, where a physical Enter would flip it again instead of submitting
     if (e.detail > 0) e.currentTarget.blur();
-    if (over || st.guesses.length > 0) return;
+    if (over || puzzle.forced || st.guesses.length > 0) return;
     const next = setHard(st, !st.hard);
     ctx.haptic('tap');
     say(next.hard ? 'Hard mode: revealed hints must be used' : 'Hard mode off');
@@ -143,20 +143,20 @@
         class:on={st.hard}
         role="switch"
         aria-checked={st.hard}
-        disabled={st.guesses.length > 0}
+        disabled={puzzle.forced || st.guesses.length > 0}
         onclick={toggleHard}
         data-testid="hard-toggle"
       >
         <span class="track" aria-hidden="true"><span class="knob"></span></span>
         <span>Hard mode</span>
-        {#if st.guesses.length > 0}<span class="lock"><Icon name="lock" size="16px" /></span>{/if}
+        {#if puzzle.forced || st.guesses.length > 0}<span class="lock"><Icon name="lock" size="16px" /></span>{/if}
       </button>
     {/if}
-    <span class="count" data-testid="guess-count">{over ? `${solved ? st.guesses.length : 'X'} / ${MAX_GUESSES}` : `Guess ${st.guesses.length + 1} of ${MAX_GUESSES}`}</span>
+    <span class="count" data-testid="guess-count">{over ? `${solved ? st.guesses.length : 'X'} / ${puzzle.max}` : `Guess ${st.guesses.length + 1} of ${puzzle.max}`}</span>
   </div>
 
   <div class="stage">
-    <div class="board play-surface" data-testid="board" data-busy={busy} role="group" aria-label="Guesses">
+    <div class="board play-surface" style="--tries:{puzzle.max}" data-testid="board" data-busy={busy} role="group" aria-label="Guesses">
       {#each rows as row, r (r)}
         <div
           class="row"
@@ -288,12 +288,12 @@
   }
   .board {
     --gap: 6px;
-    --bw: min(100cqw, calc(100cqh * 5 / 6), 340px);
+    --bw: min(100cqw, calc(100cqh * 5 / var(--tries)), 340px);
     display: grid;
-    grid-template-rows: repeat(6, 1fr);
+    grid-template-rows: repeat(var(--tries), 1fr);
     gap: var(--gap);
     width: var(--bw);
-    aspect-ratio: 5 / 6;
+    aspect-ratio: 5 / var(--tries);
   }
   .row {
     display: grid;

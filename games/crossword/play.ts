@@ -1,5 +1,4 @@
 /** Pure move logic shared by index.ts (rules) and the Svelte surface (input). No data imports: the clue bank stays in generate.ts. */
-import { CELLS, SIZE } from './grid';
 import type { CwEntry, CwPuzzle, CwState } from './types';
 
 export type CheckScope = 'cell' | 'word' | 'grid';
@@ -18,9 +17,10 @@ const layouts = new WeakMap<CwPuzzle, Layout>();
 export function layout(p: CwPuzzle): Layout {
   let l = layouts.get(p);
   if (l) return l;
+  const CELLS = p.solution.length;
   const at: [number[], number[]] = [new Array<number>(CELLS).fill(-1), new Array<number>(CELLS).fill(-1)];
   const cells = p.entries.map((e, i) => {
-    const step = e.dir === 0 ? 1 : SIZE;
+    const step = e.dir === 0 ? 1 : p.size;
     const list = Array.from({ length: e.len }, (_, k) => e.start + k * step);
     for (const c of list) (at[e.dir] as number[])[c] = i;
     return list;
@@ -39,7 +39,7 @@ export function initialState(p: CwPuzzle): CwState {
   const first = [...p.solution].findIndex((c) => c !== '#');
   return {
     g: [...p.solution].map((c) => (c === '#' ? '#' : EMPTY)).join(''),
-    f: EMPTY.repeat(CELLS),
+    f: EMPTY.repeat(p.solution.length),
     sel: first,
     dir: 0,
     moves: 0,
@@ -50,8 +50,9 @@ export function initialState(p: CwPuzzle): CwState {
 export function validState(p: CwPuzzle, s: unknown): s is CwState {
   if (typeof s !== 'object' || s === null) return false;
   const o = s as Record<string, unknown>;
-  if (typeof o.g !== 'string' || !/^[a-z.#]{25}$/.test(o.g)) return false;
-  if (typeof o.f !== 'string' || !/^[.rx]{25}$/.test(o.f)) return false;
+  const CELLS = p.solution.length;
+  if (typeof o.g !== 'string' || o.g.length !== CELLS || !/^[a-z.#]+$/.test(o.g)) return false;
+  if (typeof o.f !== 'string' || o.f.length !== CELLS || !/^[.rx]+$/.test(o.f)) return false;
   for (let i = 0; i < CELLS; i++) if ((o.g[i] === '#') !== (p.solution[i] === '#')) return false;
   if (!Number.isInteger(o.sel) || (o.sel as number) < 0 || (o.sel as number) >= CELLS || p.solution[o.sel as number] === '#') return false;
   if (o.dir !== 0 && o.dir !== 1) return false;
@@ -65,7 +66,7 @@ export const isComplete = (p: CwPuzzle, s: CwState): boolean => s.g === p.soluti
 export function progress(p: CwPuzzle, s: CwState): { right: number; total: number } {
   let right = 0;
   let total = 0;
-  for (let i = 0; i < CELLS; i++) {
+  for (let i = 0; i < p.solution.length; i++) {
     if (p.solution[i] === '#') continue;
     total++;
     if (s.g[i] === p.solution[i]) right++;
@@ -112,6 +113,7 @@ export const toggleDir = (s: CwState): CwState => ({ ...s, dir: s.dir === 0 ? 1 
 export function arrow(p: CwPuzzle, s: CwState, dr: number, dc: number): CwState {
   const dir = dc !== 0 ? 0 : 1;
   if (s.dir !== dir) return { ...s, dir };
+  const SIZE = p.size;
   let r = Math.floor(s.sel / SIZE) + dr;
   let c = (s.sel % SIZE) + dc;
   while (r >= 0 && r < SIZE && c >= 0 && c < SIZE) {

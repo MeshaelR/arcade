@@ -117,7 +117,7 @@
     // solve once while the player is looking at the deal, so the first Hint answers at once (only off the main thread:
     // without a worker the same solve would freeze the first drag)
     const warm = setTimeout(() => {
-      if (!ctx.done && !destroyed && solver.mode === 'worker') solver.warm(snap(), draw);
+      if (!ctx.done && !destroyed && !puzzle.strict && solver.mode === 'worker') solver.warm(snap(), draw);
     }, 800);
     return () => {
       destroyed = true;
@@ -288,7 +288,7 @@
   }
 
   function doUndo(): void {
-    if (locked) return;
+    if (locked || puzzle.strict) return;
     const next = undoLast(gs);
     lastTap = null;
     taken = null;
@@ -296,7 +296,7 @@
   }
 
   async function doHint(): Promise<void> {
-    if (locked || hintBusy) return;
+    if (locked || hintBusy || puzzle.strict) return;
     if (hintOn) {
       ctx.haptic('tap');
       return;
@@ -504,8 +504,10 @@
       </span>
     </div>
     <div class="bar">
+      {#if !puzzle.strict}
       <button type="button" class="act" onclick={doUndo} disabled={locked || gs.undo.length === 0} data-testid="kl-undo" title="Undo (U)"><span class="ic" aria-hidden="true"><Icon name="undo" /></span><span class="lb">Undo</span></button>
       <button type="button" class="act" class:busy={hintBusy} onclick={doHint} disabled={locked} aria-busy={hintBusy} data-testid="kl-hint" title="Hint (H)"><span class="ic" aria-hidden="true"><Icon name="bulb" /></span><span class="lb">Hint</span></button>
+      {/if}
       <button type="button" class="act" onclick={() => (restartOpen = true)} disabled={locked || gs.undo.length === 0} data-testid="kl-restart" title="Restart this deal"><span class="ic" aria-hidden="true"><Icon name="restart" /></span><span class="lb">Restart</span></button>
       {#if canFinish}
         <button type="button" class="act fin" onclick={doFinish} data-testid="kl-finish" title="Auto-finish (F)"><span class="ic" aria-hidden="true"><Icon name="check" weight={2.8} /></span><span class="lb"><span class="long">Auto-finish</span><span class="short" aria-hidden="true">Finish</span></span></button>

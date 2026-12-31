@@ -9,7 +9,7 @@
   let { puzzle, state: ws, update, ctx }: GameProps<WsPuzzle, WsState> = $props();
 
   /** One hue per word (by its list position), so a found word's capsule and its list dot match. */
-  const HUES = [350, 28, 140, 190, 220, 270, 310, 52, 168, 10, 245, 95];
+  const HUES = [350, 28, 140, 190, 220, 270, 310, 52, 168, 10, 245, 95, 330, 205, 120, 290, 40, 155, 255, 75, 180, 20, 232, 300, 108];
 
   const size = $derived(puzzle.size);
   const cellIds = $derived(Array.from({ length: puzzle.size * puzzle.size }, (_, i) => i));
@@ -20,6 +20,7 @@
   const colOf = (i: number) => i % puzzle.size;
 
   let svgEl = $state<SVGSVGElement>();
+  let listEl = $state<HTMLUListElement>();
   /** A drag in progress. */
   let drag = $state<{ id: number; start: number; cells: number[] } | null>(null);
   /** First letter chosen by a tap (or Enter), waiting for the last letter. */
@@ -33,6 +34,59 @@
   let hintSeq = 0;
   let fresh = $state<number | null>(null);
   let live = $state('');
+
+  // ---- zoom (the big grids only) --------------------------------------------------------------------------
+  /** From 15 by 15 up the letters get small on a phone: pinch or the + and - buttons zoom, two fingers move the grid. */
+  const zoomable = $derived(puzzle.size >= 15);
+  /** Word chips flow in rows there; about how many rows they take, for sizing the grid (a phone's width, chips of len * 8 + 22 px). */
+  const flowRows = $derived(Math.ceil((puzzle.words.reduce((n, w) => n + w.word.length * 8.4 + 24, 0) * 1.12) / 340));
+  const MAX_ZOOM = 3;
+  let zoom = $state({ x: 0, y: 0, z: 1 });
+  const span = $derived(puzzle.size / zoom.z);
+  /** Zoom level `z` with the grid point (u, v) at the fraction (fx, fy) of the window, kept inside the grid. */
+  function setZoom(z: number, u: number, v: number, fx: number, fy: number) {
+    const k = Math.min(MAX_ZOOM, Math.max(1, z));
+    const w = puzzle.size / k;
+    const at = (n: number) => Math.min(puzzle.size - w, Math.max(0, n));
+    zoom = { x: at(u - fx * w), y: at(v - fy * w), z: k };
+  }
+  const zoomBy = (f: number) => setZoom(Math.abs(zoom.z * f - 1) < 0.05 ? 1 : zoom.z * f, zoom.x + span / 2, zoom.y + span / 2, 0.5, 0.5);
+  /** Move the window just enough to show a cell with one cell to spare around it. */
+  function showCell(i: number) {
+    if (zoom.z === 1) return;
+    const near = (from: number, c: number) => Math.min(Math.max(from, c + 2 - span), c - 1);
+    setZoom(zoom.z, near(zoom.x, colOf(i)), near(zoom.y, rowOf(i)), 0, 0);
+  }
+  /** Fingers on the grid (big grids), and the two-finger gesture once there is one. */
+  const fingers = new Map<number, { x: number; y: number }>();
+  let pinch: { d: number; z: number; u: number; v: number } | null = null;
+  let dragSince = 0;
+  let last: PointerEvent | null = null;
+  function two(): { d: number; fx: number; fy: number } | null {
+    const [a, b] = [...fingers.values()];
+    const r = svgEl?.getBoundingClientRect();
+    if (!a || !b || !r || r.width === 0) return null;
+    return { d: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)), fx: ((a.x + b.x) / 2 - r.left) / r.width, fy: ((a.y + b.y) / 2 - r.top) / r.height };
+  }
+  /** Dragging a word past the edge of a zoomed window slides the window along. */
+  function edgePan() {
+    if (!drag || !last || zoom.z === 1) return;
+    const r = svgEl?.getBoundingClientRect();
+    if (r && r.width > 0) {
+      const push = (f: number) => (f < 0.07 ? -1 : f > 0.93 ? 1 : 0) * 0.09;
+      const dx = push((last.clientX - r.left) / r.width);
+      const dy = push((last.clientY - r.top) / r.height);
+      if (dx || dy) {
+        setZoom(zoom.z, zoom.x + dx, zoom.y + dy, 0, 0);
+        move(last);
+      }
+    }
+    requestAnimationFrame(edgePan);
+  }
+  // a finished grid is shown whole
+  $effect(() => {
+    if (ctx.done) zoom = { x: 0, y: 0, z: 1 };
+  });
 
   const timers: ReturnType<typeof setTimeout>[] = [];
   const later = (fn: () => void, ms: number) => {
@@ -120,6 +174,8 @@
     ctx.hint();
     hintWord = w;
     hintCell = puzzle.words[w]!.start;
+    showCell(hintCell);
+    listEl?.children[w]?.scrollIntoView({ block: 'nearest' });
     const token = ++hintSeq;
     later(() => {
       if (hintSeq === token) {
@@ -135,11 +191,28 @@
   function toCells(e: PointerEvent): { u: number; v: number } | null {
     const r = svgEl?.getBoundingClientRect();
     if (!r || r.width === 0) return null;
-    return { u: ((e.clientX - r.left) / r.width) * puzzle.size, v: ((e.clientY - r.top) / r.height) * puzzle.size };
+    return { u: zoom.x + ((e.clientX - r.left) / r.width) * span, v: zoom.y + ((e.clientY - r.top) / r.height) * span };
   }
   const clampCell = (n: number) => Math.min(puzzle.size - 1, Math.max(0, Math.floor(n)));
 
   function down(e: PointerEvent) {
+    if (zoomable && !ctx.done && e.pointerType === 'touch') {
+      if (e.isPrimary) {
+        fingers.clear();
+        pinch = null;
+      }
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      // the second finger of a pinch lands at once, before the first has picked up a line of letters; a palm comes later
+      if (fingers.size === 2 && !pinch && (!drag || (drag.cells.length < 3 && e.timeStamp - dragSince < 400))) {
+        const g = two();
+        if (g) {
+          drag = null;
+          svgEl?.setPointerCapture(e.pointerId);
+          pinch = { d: g.d, z: zoom.z, u: zoom.x + g.fx * span, v: zoom.y + g.fy * span };
+        }
+      }
+      if (pinch) return;
+    }
     // one finger at a time: a second touch (a palm, the other thumb) must not hijack a drag in progress
     if (ctx.done || drag || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
     const p = toCells(e);
@@ -148,10 +221,20 @@
     svgEl?.setPointerCapture(e.pointerId);
     const start = clampCell(p.v) * puzzle.size + clampCell(p.u);
     drag = { id: e.pointerId, start, cells: [start] };
+    dragSince = e.timeStamp;
+    last = e;
+    if (zoom.z > 1) requestAnimationFrame(edgePan);
     feedback = null;
   }
   function move(e: PointerEvent) {
+    if (fingers.has(e.pointerId)) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch) {
+      const g = fingers.size === 2 ? two() : null;
+      if (g) setZoom((pinch.z * g.d) / pinch.d, pinch.u, pinch.v, g.fx, g.fy);
+      return;
+    }
     if (!drag || e.pointerId !== drag.id) return;
+    last = e;
     const p = toCells(e);
     if (!p) return;
     const s = drag.start;
@@ -161,7 +244,13 @@
       drag = { id: drag.id, start: s, cells };
     }
   }
+  /** A finger left the grid. The pinch ends with its last finger, so the slower one never picks a letter. */
+  function lift(e: PointerEvent) {
+    fingers.delete(e.pointerId);
+    if (fingers.size === 0) pinch = null;
+  }
   function up(e: PointerEvent) {
+    lift(e);
     if (!drag || e.pointerId !== drag.id) return;
     const d = drag;
     drag = null;
@@ -173,6 +262,7 @@
     }
   }
   function cancel(e: PointerEvent) {
+    lift(e);
     if (drag && e.pointerId === drag.id) drag = null;
   }
 
@@ -190,6 +280,7 @@
       e.preventDefault();
       kbd = true;
       cursor = clampCell(rowOf(cursor) + d[0]) * n + clampCell(colOf(cursor) + d[1]);
+      showCell(cursor);
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       kbd = true;
@@ -201,11 +292,12 @@
       }
     } else if (e.key === 'h' || e.key === 'H') {
       hint();
-    }
+    } else if (zoomable && (e.key === '+' || e.key === '=')) zoomBy(1.5);
+    else if (zoomable && e.key === '-') zoomBy(1 / 1.5);
   }
 </script>
 
-<div class="ws" data-testid="ws" data-size={puzzle.size} style="--rows:{Math.ceil(total / 3)};--maxlen:{Math.max(...puzzle.words.map((w) => w.word.length))}">
+<div class="ws" class:big={zoomable} data-testid="ws" data-size={puzzle.size} style="--rows:{zoomable ? flowRows : Math.ceil(total / 3)};--maxlen:{Math.max(...puzzle.words.map((w) => w.word.length))}">
   <div class="banner">
     {#if showBubble}
       {#key bubbleKind + bubbleText}
@@ -222,7 +314,9 @@
       <svg
         bind:this={svgEl}
         class="play-surface grid"
-        viewBox="0 0 {size} {size}"
+        class:zoomed={zoom.z > 1}
+        viewBox="{zoom.x} {zoom.y} {span} {span}"
+        data-zoom={zoom.z.toFixed(2)}
         role="application"
         aria-label="Word search grid. Arrow keys move, Enter marks the first and last letter, H gives a hint."
         tabindex="0"
@@ -269,7 +363,8 @@
     </div>
   </div>
 
-  <ul class="words" data-testid="ws-words">
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (it scrolls on a short screen, so the keyboard must reach it) -->
+  <ul class="words" bind:this={listEl} tabindex={zoomable ? 0 : undefined} aria-label="Words to find" data-testid="ws-words">
     {#each puzzle.words as w, i (w.word)}
       <li class="word" class:found={foundSet.has(i)} class:hinted={hintWord === i} data-testid="ws-word-{w.word}" data-found={foundSet.has(i)}>
         <span class="dot" style="--h:{HUES[i % HUES.length]}"></span><span class="txt">{w.word}</span>
@@ -280,6 +375,12 @@
   <div class="foot">
     <span class="count" data-testid="ws-count"><b>{ws.found.length}</b> / {total} found</span>
     <span class="keys" aria-hidden="true">Arrows move · Enter marks first and last letter · H hint</span>
+    {#if zoomable}
+      <span class="zooms">
+        <button type="button" class="zbtn" aria-label="Zoom out" disabled={zoom.z === 1} onclick={() => zoomBy(1 / 1.5)} data-testid="ws-zoom-out"><Icon name="minus" size="22px" /></button>
+        <button type="button" class="zbtn" aria-label="Zoom in" disabled={ctx.done || zoom.z >= MAX_ZOOM} onclick={() => zoomBy(1.5)} data-testid="ws-zoom-in"><Icon name="plus" size="22px" /></button>
+      </span>
+    {/if}
     <button type="button" class="btn hintbtn" onclick={hint} disabled={ctx.done || ws.found.length >= total} data-testid="ws-hint">
       <Icon name="bulb" size="21px" /> Hint{#if ws.hints > 0}<span class="hn" data-testid="ws-hint-count">{ws.hints}</span>{/if}
     </button>
@@ -376,6 +477,11 @@
     outline: none;
     border-radius: 10px;
     overflow: visible; /* the hint ring pulses past the outer edge of a border cell */
+  }
+  /* zoomed in, the grid is a window onto the letters */
+  .grid.zoomed {
+    overflow: hidden;
+    border-radius: 16px;
   }
   .grid:focus-visible {
     outline: 3px solid var(--accent);
@@ -488,6 +594,53 @@
     animation: hintchip 0.85s ease-in-out 3;
   }
 
+  /* big grids: words flow in rows instead of columns, and scroll on a short screen so the grid keeps its size */
+  .big .board {
+    --side: max(180px, min(100cqw, max(62cqh, calc(100cqh - 95px - var(--rows) * 25px - var(--sab)))));
+  }
+  .big .words {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-content: safe center;
+    gap: 1px 10px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    outline: none;
+    /* the last visible row fades, so a list that goes on looks as if it does; the padding lets its true end clear the fade */
+    padding-bottom: 14px;
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 20px), transparent);
+    mask-image: linear-gradient(#000 calc(100% - 20px), transparent);
+  }
+  .big .words:focus-visible {
+    box-shadow: 0 0 0 3px var(--accent);
+    border-radius: 10px;
+  }
+  .big .word {
+    font-size: 0.82rem;
+  }
+  .zooms {
+    display: flex;
+    gap: 6px;
+  }
+  .zbtn {
+    width: var(--tap);
+    height: var(--tap);
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 2px solid var(--border);
+    border-radius: 50%;
+    background: var(--surface);
+    color: var(--text);
+  }
+  .zbtn:active:not(:disabled) {
+    background: var(--surface-2);
+  }
+  .zbtn:disabled {
+    opacity: 0.45;
+  }
+
   .foot {
     flex: none;
     display: flex;
@@ -518,6 +671,13 @@
   }
   .hintbtn {
     min-width: 112px;
+  }
+  .big .hintbtn {
+    min-width: 0;
+    padding: 0 16px;
+  }
+  .big .keys {
+    display: none;
   }
   .hn {
     min-width: 20px;

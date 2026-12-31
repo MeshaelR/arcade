@@ -1,4 +1,4 @@
-import { dailySeed } from '../games/core/daily';
+import { dailySeed, dailyVariantOk } from '../games/core/daily';
 import { getMeta } from '../games/meta';
 import type { GameMeta } from '../games/core/types';
 
@@ -94,7 +94,7 @@ export function parseResult(raw: unknown, now = Date.now()): Parsed<ResultIn> {
   if (mode === 'daily') {
     if (!isDay(day)) return bad('daily results need day');
     if (!dayInWindow(day, now, 400)) return bad('day is outside the accepted window');
-    if (variant !== meta.dailyVariant) return bad('a daily is played in its daily variant');
+    if (!dailyVariantOk(meta, day, variant)) return bad('a daily is played in its daily variant');
     if (!isInt(seed, 0, 0xffffffff) || seed !== dailySeed(game, day)) return bad('seed does not match the daily');
     dayOut = day;
   } else {
@@ -181,7 +181,7 @@ export function parseProgressBody(raw: unknown, key: ParsedKey, now = Date.now()
   if (payload.updatedAt !== undefined && !isIso(payload.updatedAt)) return bad('bad payload.updatedAt');
   if (key.kind === 'daily') {
     if (!dayInWindow(key.day!, now, 35)) return bad('day is outside the accepted window');
-    if (payload.variant !== key.meta.dailyVariant || payload.seed !== dailySeed(key.game, key.day!)) return bad('payload does not match the key');
+    if (!dailyVariantOk(key.meta, key.day!, payload.variant) || payload.seed !== dailySeed(key.game, key.day!)) return bad('payload does not match the key');
   } else if (key.kind === 'random') {
     if (payload.variant !== key.variant || payload.seed !== key.seed) return bad('payload does not match the key');
   }

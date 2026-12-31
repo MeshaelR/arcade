@@ -172,10 +172,12 @@ describe.each(Object.keys(VARIANTS))('generator: %s', (variant) => {
     const p99 = times[Math.floor(times.length * 0.99)]!;
     console.log(`${variant}: ${SEEDS} seeds, gen avg ${avg.toFixed(1)} ms, p99 ${p99.toFixed(0)} ms, max ${times[times.length - 1]!.toFixed(0)} ms, clue counts ${[...sizes].sort((a, b) => a - b).join('/')}, retried ${retried}, fallback ${fallbacks}`);
     // every kind of clue turns up somewhere, and negative clues are common, not freak events
-    for (const k of ['yes', 'no', 'linked', 'linkedNo', 'order', 'either', 'nor'] as const) expect(seen.has(k), `${variant}: no ${k} clue in ${SEEDS} seeds`).toBe(true);
+    // (expert never simply places anybody, and hardly ever says where one person was not)
+    const wanted: ClueKind[] = ['linked', 'linkedNo', 'order', 'either', 'nor', ...(variant === 'expert' ? [] : (['yes', 'no'] as const))];
+    for (const k of wanted) expect(seen.has(k), `${variant}: no ${k} clue in ${SEEDS} seeds`).toBe(true);
     if (cfg.negMin > 0) expect(withNegative).toBe(SEEDS);
     expect(fallbacks).toBe(0);
-    expect(avg).toBeLessThan(150);
+    expect(avg).toBeLessThan(variant === 'expert' ? 400 : 150);
     expect(p99).toBeLessThan(1500);
   });
 });

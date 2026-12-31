@@ -9,7 +9,7 @@ import type { Mark } from './rules';
 
 const fb = (g: string, a: string) => feedback(g, a).join('');
 const SEEDS_1000 = Array.from({ length: 1000 }, (_, i) => 10000 + ((i * 7919) % 90000));
-const puz = (answer: string): GuessPuzzle => ({ answer });
+const puz = (answer: string): GuessPuzzle => ({ answer, max: 6, forced: false });
 const play = (answer: string, words: string[], hard = false): GuessState => {
   let s: GuessState = { guesses: [], hard };
   for (const w of words) {
@@ -298,3 +298,26 @@ function emoji(guess: string, answer: string): string {
     .map((m) => ['⬛', '🟨', '🟩'][m])
     .join('');
 }
+
+describe('levels', () => {
+  it('hard forces hard mode, expert also takes one guess away, and the answer is the same at every level', () => {
+    for (const seed of SEEDS_1000.slice(0, 50)) {
+      const { answer } = game.generate(seed, 'normal');
+      expect(game.generate(seed, 'normal')).toEqual({ answer, max: 6, forced: false });
+      expect(game.generate(seed, 'hard')).toEqual({ answer, max: 6, forced: true });
+      expect(game.generate(seed, 'expert')).toEqual({ answer, max: 5, forced: true });
+    }
+    expect(game.initialState(game.generate(12345, 'normal')).hard).toBe(false);
+    expect(game.initialState(game.generate(12345, 'expert')).hard).toBe(true);
+  });
+  it('expert is lost after five', () => {
+    const p: GuessPuzzle = { answer: 'crane', max: 5, forced: true };
+    let s = game.initialState(p);
+    for (const w of ['house', 'plate']) s = { ...s, guesses: [...s.guesses, w] };
+    expect(game.isComplete(p, s)).toBe(false);
+    s = { ...s, guesses: ['house', 'house', 'house', 'house', 'house'] };
+    expect(game.isComplete(p, s)).toBe(true);
+    expect(game.score(p, s).solved).toBe(false);
+    expect(game.summary!(p, s)).toBe('X/5');
+  });
+});
