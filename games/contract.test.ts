@@ -5,8 +5,8 @@ import type { GameLogic } from './core/types';
 const SEEDS = Array.from({ length: 50 }, (_, i) => (i * 7919 + 10000) % 90000 + 10000);
 
 describe('meta', () => {
-  it('lists the eight games with unique ids', () => {
-    expect(GAME_IDS).toEqual(['guess', 'crossword', 'wordsearch', 'sudoku', 'mystery', 'klondike', 'spider', 'alchemy']);
+  it('lists the ten games with unique ids', () => {
+    expect(GAME_IDS).toEqual(['guess', 'crossword', 'wordsearch', 'sudoku', 'mystery', 'klondike', 'spider', 'alchemy', 'kindlewood', 'cove']);
     expect(new Set(GAME_IDS).size).toBe(GAME_IDS.length);
   });
   it.each(ALL_GAME_META.map((m) => [m.id, m] as const))('%s meta is well formed', (_id, m) => {

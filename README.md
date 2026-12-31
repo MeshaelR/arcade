@@ -27,6 +27,11 @@ Klondike (Draw 1 and Draw 3) and Spider (1, 2 and 4 suits) are played on one sha
 - **Saves.** Spider's saves of genVersion 1 (cards as bare values) are migrated on open to the identity cards of genVersion 2 (`migrate` in `games/spider/index.ts`); a finished one stays finished. A migrated row is written back at the first move, or at once when it is finished. `e2e/spider-migrate.spec.ts` drives it through the real shell.
 - **Specs.** `e2e/klondike.spec.ts`, `spider.spec.ts` (the solver's line through the UI), `cards-touch|landscape|desktop.spec.ts` (the engine on a phone, on its side with notch insets, in a desktop window), `shell-table.spec.ts` (the shell around a table). The Spider specs are slow (about six minutes): run one with `PORT=4301 npx playwright test spider -g "<title>"`.
 
+## The two endless games
+Kindlewood (a card run of eight nights) and Coaster Cove (a 3D theme park, `three`) are `kind: 'sandbox'`: one save per profile, no daily, no random and no streak. They keep their own full-screen look and set `layout: 'table'`, so they also play with the phone on its side.
+- **Kindlewood** keeps its pictures, font and music in `web/public/kindlewood` (precached). The music is fetched whole and played from a blob, because Safari wants byte ranges and the offline cache can't answer them; that is what `media-src blob:` in the server's CSP is for.
+- **Coaster Cove** needs WebGL 2 and says so if it is missing. The park runs only while it is on screen and saves every few seconds, when a panel changes something and when the page is hidden.
+
 ## Deploy
 CI (`.github/workflows/build.yml`) pushes `ghcr.io/meshaelr/arcade:<YYYYMMDD>-<shortsha>` and `:<fullsha>`.
 Run it as `docker run -p 8080:8080 -v arcade-data:/data <image>` behind a TLS proxy (the service worker needs HTTPS);
@@ -58,7 +63,7 @@ Cosy and readable, in that order of giving way. Everything visual comes from tok
 
 ## How to add a game
 A game agent edits ONLY these files. Never edit `games/core/*`, `games/meta.ts`, `web/src/games/registry.ts`,
-`web/src/lib`, `web/src/components`, `server/`. A card game sets `meta.layout: 'table'` and builds on `web/src/lib/cards` (see "The card games"). (A brand-new ninth game also needs one line in `games/meta.ts` and in `registry.ts`.)
+`web/src/lib`, `web/src/components`, `server/`. A card game sets `meta.layout: 'table'` and builds on `web/src/lib/cards` (see "The card games"). (A brand-new game also needs one line in `games/meta.ts` and in `registry.ts`.)
 1. `games/<id>/meta.ts`: name, icon, `variants` (>= 1), `dailyVariant`, a one-sentence blurb, `howTo` (short lines, shown as a list in How to play) and `keys` (shown only with a mouse). Static, no imports beyond the type. Its character and colour are a drawing in `web/src/components/GameIcon.svelte` and a `--t-<id>` token in `web/src/app.css`; without them it gets the plain smiling tile and no tint.
 2. `games/<id>/index.ts`: default-export a `GameLogic` (`games/core/types.ts`), spreading `...meta`.
    Pure TypeScript, no DOM: `generate(seed, variant)` must be deterministic (use `rng(seed)` from `games/core/prng.ts`; never

@@ -94,3 +94,10 @@ Fonts (web/src/fonts, shipped in the app)
 
 Content written for this project (recipes, themes, clues, names, texts) is MIT like the code.
 Never copy lists or clues from commercial puzzle products.
+
+Coaster Cove (games/cove, web/src/games/cove)
+  The park, rides, people and icons are built in code for this project - MIT - no model or picture files. Drawn with three.js (MIT, see THIRD-PARTY-LICENSES.txt).
+
+Kindlewood
+  web/public/kindlewood/jersey.woff2 - Jersey 10 via @fontsource/jersey-10, SIL Open Font License 1.1. See /kindlewood/jersey-license.txt.
+  web/public/kindlewood/clearing.webp, finds.webp, charms.webp and dusk.mp3 - original game artwork and instrumental music generated for Kindlewood.

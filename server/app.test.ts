@@ -225,7 +225,7 @@ describe('board and streaks', () => {
     expect((await put('alchemy:sandbox', pl({ summary: '64/120', seed: 0, variant: 'sandbox' }, 'alchemy'))).status).toBe(200);
     const b = await board('2026-12-08');
     expect(b.date).toBe('2026-12-08');
-    expect(Object.keys(b.players[0].games).sort()).toEqual(['alchemy', 'crossword', 'demo', 'guess', 'klondike', 'mystery', 'spider', 'sudoku', 'wordsearch']);
+    expect(Object.keys(b.players[0].games).sort()).toEqual(['alchemy', 'cove', 'crossword', 'demo', 'guess', 'kindlewood', 'klondike', 'mystery', 'spider', 'sudoku', 'wordsearch']);
     expect(b.players[0].games.sudoku.inProgress).toBe(true);
     expect(b.players[0].games.guess.inProgress).toBe(false);
     expect(b.players[0].games.alchemy.summary).toBe('64/120');

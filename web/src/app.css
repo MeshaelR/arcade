@@ -72,6 +72,8 @@
   --t-klondike: #fbd0d6;
   --t-spider: #d3dbf8;
   --t-alchemy: #c3eae3;
+  --t-kindlewood: #ecd3b4;
+  --t-cove: #dfecb4;
   --t-demo: #eadfd6;
   /* the window on Home */
   --sky-a: #a9d8ee;
@@ -117,6 +119,8 @@
   --t-klondike: #693f4d;
   --t-spider: #3f4a75;
   --t-alchemy: #2c5a57;
+  --t-kindlewood: #5f4632;
+  --t-cove: #4b5a2c;
   --t-demo: #4a3f50;
   --sky-a: #1b2350;
   --sky-b: #57457d;
@@ -161,6 +165,8 @@
     --t-klondike: #693f4d;
     --t-spider: #3f4a75;
     --t-alchemy: #2c5a57;
+    --t-kindlewood: #5f4632;
+    --t-cove: #4b5a2c;
     --t-demo: #4a3f50;
     --sky-a: #1b2350;
     --sky-b: #57457d;
@@ -218,6 +224,12 @@
 }
 [data-game='alchemy'] {
   --tint: var(--t-alchemy);
+}
+[data-game='kindlewood'] {
+  --tint: var(--t-kindlewood);
+}
+[data-game='cove'] {
+  --tint: var(--t-cove);
 }
 [data-game='demo'] {
   --tint: var(--t-demo);

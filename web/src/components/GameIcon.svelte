@@ -102,6 +102,24 @@
     <path d="M20 33a14 14 0 0 1 6-7" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" />
     <rect x="22" y="3" width="20" height="8" rx="4" fill="#a87556" />
     {@render face(32, 43, 1.1, '#183f3a', '#ff9f9a')}
+  {:else if game === 'kindlewood'}
+    <path d="M10 53 46 44M54 53 18 44" stroke="#7c4a30" stroke-width="8" stroke-linecap="round" />
+    <path d="M12 51.500 45 43.500M52 51.500 19 43.500" stroke="#a86b45" stroke-width="3" stroke-linecap="round" />
+    <path d="M32 3c3 9 17 16 17 30 0 10-7.500 17-17 17s-17-7-17-17c0-6 3-10 6-13 0 4 2 6 4 6 4-6 3-15 7-23Z" fill="#e8663a" />
+    <path d="M33 17c2 6 10 10 10 19 0 7-5 11.500-11 11.500S21 43 21 36c0-3 1-5 3-7 1 2 2 3 4 3 3-4 2-9 5-15Z" fill="#ffc25a" />
+    {@render face(32, 37, 0.85, '#46302b', '#f0785a')}
+  {:else if game === 'cove'}
+    <path d="M3 57C10 57 9 12 24 12s13 30 22 30 8-13 15-13" fill="none" stroke="#fffcf8" stroke-width="8" stroke-linecap="round" />
+    <path d="M3 57C10 57 9 12 24 12s13 30 22 30 8-13 15-13" fill="none" stroke="#3f8fb5" stroke-width="4" stroke-linecap="round" />
+    <path d="M24 16v43M46 45v14" stroke="#7fb4cc" stroke-width="3.500" stroke-linecap="round" />
+    <g transform="rotate(-8 33 34)">
+      <path d="M13 24h40v13c0 7-5 11-11 11H24c-6 0-11-4-11-11Z" fill="#c23f4c" />
+      <path d="M13 22h40v12c0 7-5 11-11 11H24c-6 0-11-4-11-11Z" fill="#ef6a70" />
+      <rect x="10" y="18" width="46" height="8" rx="4" fill="#ffd772" />
+      <circle cx="22" cy="48" r="4.500" fill="#46302b" />
+      <circle cx="44" cy="48" r="4.500" fill="#46302b" />
+      {@render face(33, 33, 0.95, '#46302b', '#ffc0bd')}
+    </g>
   {:else}
     <rect x="8" y="12" width="48" height="46" rx="13" fill="#a08c80" />
     <rect x="8" y="8" width="48" height="46" rx="13" fill="#c9b6a9" />

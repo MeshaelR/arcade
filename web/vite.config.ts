@@ -105,7 +105,7 @@ export default defineConfig({
       },
       workbox: {
         // Precache the shell AND every game chunk (they are all emitted into dist/assets).
-        globPatterns: ['**/*.{js,css,html,svg,png,json,webmanifest,txt,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,json,webmanifest,txt,woff2}', 'kindlewood/*.{webp,mp3}'],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//, /^\/healthz/, /\.txt$/],
         cleanupOutdatedCaches: true,

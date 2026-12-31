@@ -28,7 +28,7 @@ const themes: Record<string, Tokens> = {
   'light, colourblind': { ...light, ...cb },
   'dark, colourblind': { ...dark, ...cb, ...block(":root[data-theme='dark'][data-palette='cb']") },
 };
-const GAMES = ['guess', 'crossword', 'wordsearch', 'sudoku', 'mystery', 'klondike', 'spider', 'alchemy'];
+const GAMES = ['guess', 'crossword', 'wordsearch', 'sudoku', 'mystery', 'klondike', 'spider', 'alchemy', 'kindlewood', 'cove'];
 
 describe.each(Object.entries(themes))('palette: %s', (_name, t) => {
   const c = (n: string): RGB => rgb(t[n]!);

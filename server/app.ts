@@ -34,6 +34,7 @@ const CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self'",
+  "media-src 'self' blob:", // Kindlewood plays its music from a blob (see its Game.svelte)
   "connect-src 'self'",
   "manifest-src 'self'",
   "worker-src 'self'",

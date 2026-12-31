@@ -1,0 +1,611 @@
+.shell[data-game='cove'] > .top,
+.solo-top {
+  background: #122f4c;
+  color: white;
+  font-family: system-ui, sans-serif;
+  box-shadow: 0 2px 6px #10213529;
+  z-index: 1;
+}
+.shell[data-game='cove'] > .top .title {
+  flex: 1;
+  text-align: center;
+}
+.shell[data-game='cove'] > .top strong,
+.solo-top strong {
+  font-size: 19px;
+  font-weight: 950;
+  letter-spacing: -0.5px;
+  font-style: italic;
+}
+.shell[data-game='cove'] > .top small {
+  display: none;
+}
+.shell[data-game='cove'] > .top button {
+  color: #fff;
+}
+.cove {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  background: #8bdde3;
+  color: #173959;
+  font:
+    600 15px/1.28 ui-rounded,
+    'Trebuchet MS',
+    system-ui,
+    sans-serif;
+  color-scheme: light;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  --gap: clamp(8px, 2vw, 18px);
+  --left: calc(var(--gap) + var(--sal, 0px));
+  --right: calc(var(--gap) + var(--sar, 0px));
+  --bottom: calc(var(--gap) + var(--sab, 0px));
+  --nav: 74px;
+  --ink: #143753;
+  --paper: #fff9e9;
+  --sea: #007f78;
+  --lift: 0 3px 0 #0e344a70, 0 6px 14px #15344938;
+}
+.cove canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+  display: block;
+}
+.cove canvas:active {
+  cursor: grabbing;
+}
+.cove button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: #e2ecec;
+  border: 0;
+  border-radius: 12px;
+  padding: 0 13px;
+  min-height: 44px;
+  color: inherit;
+  font: inherit;
+  font-weight: 850;
+  box-shadow: inset 0 -2px #163a561c;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.cove button:active:not(:disabled) {
+  filter: brightness(0.89);
+}
+.cove button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.cove svg {
+  flex: none;
+}
+.cove :is(.hud, .time, .camera, nav, .task, .date, .ride, .alert, .onboard, .placing, .notice) {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--ink);
+  border-radius: 16px;
+  box-shadow: var(--lift);
+  background: var(--paper);
+  overflow: hidden;
+}
+.cove .hud,
+.cove .time {
+  top: var(--gap);
+  height: 48px;
+  font-variant-numeric: tabular-nums;
+}
+.cove .hud {
+  left: var(--left);
+}
+.cove .time {
+  right: var(--right);
+  background: #153955;
+  color: white;
+}
+.cove :is(.time, .hud, .camera, nav) button {
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  padding: 0;
+  min-width: 44px;
+}
+.cove .hud button {
+  font-size: clamp(13px, 3.8vw, 17px);
+  padding: 0 12px;
+  gap: 6px;
+  letter-spacing: -0.35px;
+}
+.cove .hud button + button,
+.cove nav button + button {
+  background: linear-gradient(#14375325, #14375325) left center/1px 57% no-repeat;
+}
+.cove .hud .funds {
+  color: #006554;
+}
+.cove .time button + button {
+  background: #22516e;
+}
+.cove .time .boost {
+  color: #ffdc6b;
+}
+.cove .task,
+.cove .date,
+.cove .alert {
+  top: calc(var(--gap) + 56px);
+  min-height: 36px;
+  font-size: 13px;
+  color: white;
+  background: #153953f5;
+  border-radius: 12px;
+}
+.cove .task {
+  left: var(--left);
+  gap: 8px;
+  padding: 0 11px 2px;
+}
+.cove .task b,
+.cove .onboard b {
+  color: #ffda63;
+}
+.cove .task i {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  background: #ffd24f;
+}
+.cove .date {
+  right: var(--right);
+  min-width: 92px;
+  padding: 0 8px;
+}
+.cove .alert {
+  left: var(--left);
+  top: calc(var(--gap) + 100px);
+  background: #aa322b;
+}
+.cove .camera {
+  right: var(--right);
+  bottom: calc(var(--bottom) + var(--nav) + 16px);
+  flex-direction: column;
+}
+.cove .camera button + button {
+  border-top: 1px solid #17395922;
+}
+.cove .ride {
+  left: var(--left);
+  bottom: calc(var(--bottom) + var(--nav) + 16px);
+  background: #ffcf4f;
+  border-radius: 14px;
+  box-shadow:
+    inset 0 -3px #f7a21b,
+    var(--lift);
+}
+.cove nav {
+  bottom: var(--bottom);
+  height: var(--nav);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(100% - 2 * max(var(--left), var(--right))), 600px);
+  border-radius: 20px;
+}
+.cove nav button,
+.cove .tools button {
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  font-size: clamp(11px, 3vw, 14px);
+  height: 100%;
+  letter-spacing: -0.2px;
+}
+.cove .onboard {
+  top: var(--gap);
+  left: var(--left);
+  right: var(--right);
+  background: var(--ink);
+  color: white;
+  justify-content: space-between;
+  padding-right: 12px;
+  font-size: 14px;
+  gap: 6px;
+}
+.cove .onboard button {
+  background: #ffce49;
+  color: var(--ink);
+  flex: none;
+}
+.cove .onboard strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cove .onboard b {
+  flex: none;
+}
+.cove .onboard .volume {
+  width: 40px;
+  padding: 0;
+  background: none;
+  color: white;
+}
+.cove .onboard {
+  padding-right: 2px;
+}
+.cove .hud {
+  max-width: calc(100% - var(--left) - var(--right) - 96px);
+}
+.cove .task {
+  max-width: calc(100% - var(--left) - var(--right) - 96px);
+  line-height: 1.1;
+}
+.cove .hud button {
+  flex-shrink: 1;
+}
+.cove .hud .funds {
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+}
+@media (max-width: 380px) {
+  .cove .hud .funds {
+    padding-inline: 3px;
+  }
+  .cove .hud .funds svg {
+    display: none;
+  }
+  .cove .volume {
+    min-width: 34px;
+  }
+  .cove .onboard button {
+    font-size: 12px;
+    padding: 0 7px;
+  }
+}
+.cove .car {
+  position: absolute;
+  height: 15%;
+  width: 130%;
+  left: -15%;
+  bottom: -8%;
+  background: #ffb32c;
+  border-radius: 50% 50% 0 0;
+  border-top: 12px solid #e83143;
+  box-shadow:
+    0 -6px #ffd662,
+    inset 0 10px #bb322c;
+}
+.cove .placing {
+  bottom: var(--bottom);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(400px, 100% - var(--left) - var(--right));
+  padding: 12px;
+  display: block;
+}
+.cove .placing b {
+  color: #07705d;
+}
+.cove .placing .hint {
+  margin: 5px 0 10px;
+  font-size: 13px;
+}
+.cove .placing .warning {
+  color: #b23424;
+}
+.cove .placing label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+.cove .placing input {
+  width: 20px;
+  height: 20px;
+  accent-color: #097a70;
+}
+.cove .placing .primary {
+  width: auto;
+  flex: 1;
+  max-width: 190px;
+}
+.cove:has(.placing) .camera {
+  bottom: calc(var(--bottom) + 185px);
+}
+.cove .notice {
+  left: 50%;
+  transform: translateX(-50%);
+  top: 24%;
+  background: var(--ink);
+  color: white;
+  padding: 12px 17px;
+  pointer-events: none;
+  text-align: center;
+  width: max-content;
+  max-width: 90%;
+  z-index: 4;
+}
+.cove .shade {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  background: #0c264b69;
+  z-index: 1;
+}
+.cove .sheet {
+  position: absolute;
+  bottom: var(--bottom);
+  max-height: calc(100% - var(--gap) - var(--bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(416px, 100% - var(--left) - var(--right));
+  z-index: 2;
+  border-radius: 21px;
+  overflow: hidden;
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  box-shadow: var(--lift);
+  display: flex;
+  flex-direction: column;
+}
+.cove header,
+.cove .line,
+.cove .metrics,
+.cove .adjust,
+.cove .tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cove header {
+  background: var(--ink);
+  color: white;
+  padding: 5px 6px 6px 16px;
+}
+.cove h2,
+.cove h3 {
+  margin: 0;
+  letter-spacing: -0.4px;
+  overflow-wrap: anywhere;
+  font-weight: 900;
+}
+.cove h2 {
+  font-size: 21px;
+}
+.cove header button {
+  padding: 0;
+  width: 44px;
+  background: #ffffff1c;
+}
+.cove .inside {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 15px;
+}
+.cove .inside > * + * {
+  margin-top: 10px;
+}
+.cove .inside .metrics {
+  margin: 12px 0;
+}
+.cove p,
+.cove small {
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 550;
+  color: #486072;
+}
+.cove p {
+  margin: 9px 0;
+}
+.cove small {
+  display: block;
+  font-size: 12px;
+  margin-top: 2px;
+}
+.cove .tools {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+.cove .tools button {
+  padding: 10px;
+}
+.cove .primary,
+.cove button.danger,
+.cove .choice {
+  width: 100%;
+}
+.cove .primary,
+.cove button.chosen {
+  background: #007970;
+  color: white;
+  box-shadow: inset 0 -3px #004e50;
+}
+.cove .danger {
+  background: #ffe1d4;
+  color: #982d24;
+}
+.cove .line .danger {
+  width: auto;
+}
+.cove .choice {
+  min-height: 55px;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 8px 12px;
+  gap: 11px;
+  overflow-wrap: anywhere;
+}
+.cove .choice b,
+.cove .objective b {
+  margin-left: auto;
+  white-space: nowrap;
+  color: #046960;
+  font-weight: 900;
+  font-size: 14px;
+}
+.cove .adjust b {
+  width: 36px;
+  text-align: center;
+}
+.cove .adjust button {
+  min-width: 44px;
+  padding: 0;
+}
+.cove .metrics {
+  background: #f7eaca;
+  border-radius: 12px;
+  padding: 12px 2px;
+  gap: 0;
+}
+.cove .metrics span {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 650;
+}
+.cove .metrics b {
+  display: block;
+  font-size: 16px;
+  font-weight: 900;
+  overflow-wrap: anywhere;
+}
+.cove .objective {
+  border-bottom: 1px solid #14395326;
+  padding-bottom: 8px;
+}
+@media (hover: hover) {
+  .cove button:hover {
+    filter: brightness(0.94);
+  }
+}
+@media (min-width: 760px) and (min-height: 601px) {
+  .cove .sheet {
+    top: 50%;
+    bottom: auto;
+    transform: translate(-50%, -50%);
+  }
+  .cove .ride,
+  .cove .camera {
+    bottom: var(--bottom);
+  }
+  .cove .ride {
+    min-height: 52px;
+  }
+  .cove nav {
+    max-width: calc(100% - 320px);
+  }
+}
+@media (max-width: 450px) {
+  .cove .hud button {
+    padding: 0 7px;
+    gap: 4px;
+  }
+  .cove .hud svg {
+    width: 21px;
+  }
+  .cove .inside {
+    padding: 12px;
+  }
+  .cove .line {
+    gap: 5px;
+  }
+}
+@media (max-width: 359px) {
+  .cove .hud button {
+    font-size: 12px;
+    gap: 2px;
+    padding: 0 5px;
+  }
+  .cove .hud svg {
+    width: 18px;
+  }
+  .cove .task {
+    font-size: 11px;
+    gap: 4px;
+    padding: 0 7px;
+  }
+  .cove {
+    font-size: 14px;
+    --nav: 65px;
+  }
+  .cove nav button {
+    font-size: 10px;
+  }
+}
+@media (max-height: 520px) {
+  .cove {
+    --gap: 6px;
+    --nav: 59px;
+  }
+  .cove nav {
+    max-width: calc(100% - 185px);
+    left: calc(50% + 29px);
+    border-radius: 14px;
+  }
+  .cove nav button {
+    font-size: 11px;
+    gap: 1px;
+  }
+  .cove nav svg {
+    width: 28px;
+    height: 28px;
+  }
+  .cove .camera,
+  .cove .ride {
+    bottom: var(--bottom);
+  }
+  .cove .ride {
+    padding: 0 8px;
+    font-size: 13px;
+  }
+  .cove:has(.placing) .camera {
+    bottom: var(--bottom);
+  }
+  .cove .placing {
+    left: var(--left);
+    transform: none;
+    width: clamp(240px, 36vw, 310px);
+    padding: 9px;
+    font-size: 13px;
+  }
+  .cove .sheet {
+    width: min(520px, 100% - var(--left) - var(--right));
+  }
+  .cove .task,
+  .cove .date,
+  .cove .alert {
+    min-height: 29px;
+  }
+  .cove .alert {
+    top: 94px;
+  }
+  .cove:has(.placing) .placing {
+    max-height: calc(100% - 68px - var(--bottom));
+    overflow-y: auto;
+  }
+  .cove:has(.placing) .camera {
+    flex-direction: column;
+  }
+  .cove nav {
+    width: min(600px, 100% - var(--left) - var(--right) - 158px);
+    left: calc(50% + 30px + (var(--sal, 0px) - var(--sar, 0px)) * 0.5);
+  }
+}

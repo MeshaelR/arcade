@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import { dailySeed } from '../games/core/daily.ts';
 import { createProfile, today, uniqueName } from './helpers';
 
-const GAMES = ['guess', 'wordsearch', 'alchemy', 'crossword', 'sudoku', 'mystery', 'klondike', 'spider'];
+const GAMES = ['guess', 'wordsearch', 'alchemy', 'crossword', 'sudoku', 'mystery', 'klondike', 'spider', 'kindlewood', 'cove'];
 
 async function noHorizontalScroll(page: Page) {
   const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, iw: window.innerWidth }));
@@ -25,7 +25,7 @@ test('home: no horizontal scroll, every tile visible with 44px targets', async (
     expect(b.height).toBeGreaterThan(80);
     const main = (await page.getByTestId(`play-${g}`).boundingBox())!;
     expect(main.height).toBeGreaterThanOrEqual(44);
-    if (g !== 'alchemy') expect((await page.getByTestId(`random-${g}`).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    if (!['alchemy', 'kindlewood', 'cove'].includes(g)) expect((await page.getByTestId(`random-${g}`).boundingBox())!.height).toBeGreaterThanOrEqual(44);
   }
   await noHorizontalScroll(page);
 });
