@@ -15,8 +15,11 @@
     color: var(--accent-ink);
     display: grid;
     place-items: center;
-    font-weight: 800;
-    font-size: 1.1rem;
+    border: 3px solid var(--surface);
+    box-shadow: 0 0 0 2px var(--border);
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 1.2rem;
     text-decoration: none;
   }
 </style>

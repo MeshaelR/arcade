@@ -38,6 +38,10 @@ export interface GameMeta {
   variants: Variant[];
   dailyVariant: string;
   blurb: string;
+  /** Optional. How to play, one short sentence per line: the info sheet shows it as a list under the blurb. */
+  howTo?: string[];
+  /** Optional. Keyboard shortcuts, one line: shown only where there is a mouse, so probably a keyboard. */
+  keys?: string;
   /**
    * Optional. Milliseconds the shell waits after the final move before it opens the completion sheet, so a
    * closing animation (the last row flipping over) is seen first. The game is read-only and the result is

@@ -6,7 +6,7 @@ import { expect, test as base } from '@playwright/test';
  */
 const WIDE_FONT = process.env.ARCADE_E2E_FONT;
 function forceFont(family: string) {
-  const css = `:root { --font: ${family}, sans-serif !important; }`;
+  const css = `:root { --font: ${family}, sans-serif !important; --font-display: ${family}, sans-serif !important; }`;
   return `(() => { const add = () => { const s = document.createElement('style'); s.setAttribute('data-e2e-font', ''); s.textContent = ${JSON.stringify(css)}; (document.head || document.documentElement).appendChild(s); };
     if (document.documentElement) add(); else new MutationObserver((_, o) => { if (document.documentElement) { o.disconnect(); add(); } }).observe(document, { childList: true }); })();`;
 }

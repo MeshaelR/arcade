@@ -19,6 +19,7 @@
   import { COLS, DEALS, canDeal, canMove, describeMove, isMovable, isWon, nextRow, play, rankTargets, restartState, scoreOf, topRunLen, undoLast } from '../../../../games/spider/rules';
   import type { Action, Board, SpiderState } from '../../../../games/spider/rules';
   import Sheet from '../../components/Sheet.svelte';
+  import Icon from '../../components/Icon.svelte';
   import CardTable from '../../lib/cards/CardTable.svelte';
   import { shortWindow } from '../../lib/cards/geometry';
   import type { CardView, DropZone, SlotView } from '../../lib/cards/types';
@@ -735,7 +736,7 @@
     } catch {
       return;
     }
-    const t = setTimeout(() => toast('Hard to tell the suits apart? The four-colour deck is on the About page.', 5000), 1800);
+    const t = setTimeout(() => toast('Hard to tell the suits apart? The four-colour deck is in Settings.', 5000), 1800);
     return () => clearTimeout(t);
   });
 </script>
@@ -803,10 +804,10 @@
     {#if showNotice}
       <div class="stuck" role="alert" data-testid="sp-stuck">
         <span class="what">No useful moves left</span>
-        <button type="button" class="btn" onclick={doUndo} disabled={gs.undo.length === 0} data-testid="sp-stuck-undo"><span aria-hidden="true">↶</span> Undo</button>
-        <button type="button" class="btn primary" onclick={() => (restartOpen = true)} disabled={atStart} data-testid="sp-stuck-restart"><span aria-hidden="true">⟲</span> Restart</button>
-        {#if ctx.newRandom}<button type="button" class="btn" onclick={() => ctx.newRandom?.()} data-testid="sp-stuck-new"><span aria-hidden="true">🎲</span> New deal</button>{/if}
-        <button type="button" class="btn close" aria-label="Dismiss" onclick={() => (dismissedFor = gs.cols)} data-testid="sp-stuck-close"><span aria-hidden="true">✕</span></button>
+        <button type="button" class="btn" onclick={doUndo} disabled={gs.undo.length === 0} data-testid="sp-stuck-undo"><span aria-hidden="true"><Icon name="undo" /></span> Undo</button>
+        <button type="button" class="btn primary" onclick={() => (restartOpen = true)} disabled={atStart} data-testid="sp-stuck-restart"><span aria-hidden="true"><Icon name="restart" /></span> Restart</button>
+        {#if ctx.newRandom}<button type="button" class="btn" onclick={() => ctx.newRandom?.()} data-testid="sp-stuck-new"><span aria-hidden="true"><Icon name="dice" /></span> New deal</button>{/if}
+        <button type="button" class="btn close" aria-label="Dismiss" onclick={() => (dismissedFor = gs.cols)} data-testid="sp-stuck-close"><span aria-hidden="true"><Icon name="close" /></span></button>
       </div>
     {/if}
   </div>
@@ -826,9 +827,9 @@
       {/if}
     </div>
     <div class="bar">
-      <button type="button" class="act" onclick={doUndo} disabled={locked || gs.undo.length === 0} data-testid="sp-undo" title="Undo (U)"><span class="ic" aria-hidden="true">↶</span><span class="lb">Undo</span></button>
-      <button type="button" class="act" class:busy={hinting} aria-busy={hinting} onclick={doHint} disabled={locked} data-testid="sp-hint" title="Hint (H)"><span class="ic" aria-hidden="true">💡</span><span class="lb">Hint</span></button>
-      <button type="button" class="act" onclick={() => (restartOpen = true)} disabled={locked || atStart} data-testid="sp-restart" title="Restart this deal"><span class="ic" aria-hidden="true">⟲</span><span class="lb">Restart</span></button>
+      <button type="button" class="act" onclick={doUndo} disabled={locked || gs.undo.length === 0} data-testid="sp-undo" title="Undo (U)"><span class="ic" aria-hidden="true"><Icon name="undo" /></span><span class="lb">Undo</span></button>
+      <button type="button" class="act" class:busy={hinting} aria-busy={hinting} onclick={doHint} disabled={locked} data-testid="sp-hint" title="Hint (H)"><span class="ic" aria-hidden="true"><Icon name="bulb" /></span><span class="lb">Hint</span></button>
+      <button type="button" class="act" onclick={() => (restartOpen = true)} disabled={locked || atStart} data-testid="sp-restart" title="Restart this deal"><span class="ic" aria-hidden="true"><Icon name="restart" /></span><span class="lb">Restart</span></button>
     </div>
   </div>
 </div>
@@ -867,7 +868,8 @@
     justify-content: space-between;
     gap: 8px;
     padding: 4px calc(12px + var(--sar)) 2px calc(12px + var(--sal));
-    font-size: 0.78rem;
+    font-size: 0.86rem;
+    font-weight: 600;
     color: var(--muted);
     white-space: nowrap;
     min-height: 1.5em;
@@ -905,19 +907,21 @@
     justify-content: center;
     gap: 6px;
     border-radius: var(--radius);
-    border: 1px solid var(--border);
+    border: 2px solid var(--border);
     background: var(--surface);
-    font-weight: 650;
+    box-shadow: 0 3px 0 var(--edge);
+    font-weight: 700;
     font-size: 0.95rem;
     padding: 0 6px;
     white-space: nowrap;
   }
   .act:active:not(:disabled) {
-    background: var(--surface-2);
-    transform: translateY(1px);
+    transform: translateY(2px);
+    box-shadow: 0 1px 0 var(--edge);
   }
   .act:disabled {
     opacity: 0.45;
+    box-shadow: none;
   }
   .act.busy .ic {
     animation: think 0.7s ease-in-out infinite;
@@ -953,7 +957,7 @@
     max-width: calc(100% - 16px);
     padding: 6px 12px;
     border-radius: 999px;
-    background: rgb(0 0 0 / 0.72);
+    background: rgb(48 28 34 / 0.85);
     color: #fff;
     font-size: 0.85rem;
     font-weight: 600;

@@ -2,6 +2,7 @@
   import { haptic } from '../lib/haptics';
   import type { KeyState } from '../lib/types';
   import { ui } from '../lib/ui.svelte';
+  import Icon from './Icon.svelte';
 
   /**
    * On-screen letter keyboard. `onkey` gets a lower-case character ('a'), 'Enter' or 'Backspace'.
@@ -67,7 +68,7 @@
         <button type="button" class="key {states[ch] ?? 'none'}" {disabled} data-key={ch} onclick={(e) => click(e, ch)}>{ch.toUpperCase()}</button>
       {/each}
       {#if special && ri === rows.length - 1}
-        <button type="button" class="key wide" {disabled} aria-label="Backspace" onclick={(e) => click(e, 'Backspace')}>⌫</button>
+        <button type="button" class="key wide" {disabled} aria-label="Backspace" onclick={(e) => click(e, 'Backspace')}><Icon name="erase" size="24px" /></button>
       {/if}
     </div>
   {/each}
@@ -75,10 +76,10 @@
 
 <style>
   .kb {
-    --kgap: 6px;
+    --kgap: 5px;
     display: flex;
     flex-direction: column;
-    gap: var(--kgap);
+    gap: 8px;
     padding: 8px 6px calc(10px + var(--sab));
     user-select: none;
     -webkit-user-select: none;
@@ -97,18 +98,23 @@
     min-height: var(--tap);
     padding: 0;
     border: 0;
-    border-radius: 8px;
-    background: var(--surface-2);
+    border-radius: 11px;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1.5px var(--border), 0 3px 0 var(--edge);
     color: var(--text);
-    font-weight: 700;
-    font-size: 1.05rem;
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.3rem;
+    transition: background-color 0.2s;
   }
   .key.wide {
     flex-basis: calc(var(--w) * 1.5);
-    font-size: 0.8rem;
+    font-size: 0.95rem;
+    background: var(--surface-2);
   }
   .key:active:not(:disabled) {
-    filter: brightness(0.9);
+    transform: translateY(2px);
+    box-shadow: inset 0 0 0 1.5px var(--border), 0 1px 0 var(--edge);
   }
   .key:disabled {
     opacity: 0.5;
@@ -116,13 +122,24 @@
   .key.ok {
     background: var(--ok);
     color: var(--ok-ink);
+    box-shadow: 0 3px 0 color-mix(in srgb, var(--ok) 72%, #000);
   }
   .key.near {
     background: var(--near);
     color: var(--near-ink);
+    box-shadow: 0 3px 0 color-mix(in srgb, var(--near) 78%, #000);
   }
   .key.miss {
     background: var(--miss);
     color: var(--miss-ink);
+    box-shadow: none;
+  }
+  /* short phones: the height goes to the puzzle */
+  @media (max-height: 700px) {
+    .kb {
+      gap: 6px;
+      padding-top: 4px;
+      padding-bottom: calc(6px + var(--sab));
+    }
   }
 </style>

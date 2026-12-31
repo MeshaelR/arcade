@@ -4,6 +4,7 @@
   import * as R from '../../../../games/sudoku/rules';
   import type { SudokuState } from '../../../../games/sudoku/rules';
   import NumPad from '../../components/NumPad.svelte';
+  import Icon from '../../components/Icon.svelte';
   import Board from '../../components/Board.svelte';
   import { ui } from '../../lib/ui.svelte';
 
@@ -182,11 +183,11 @@
   </p>
 
   <div class="tools" role="toolbar" aria-label="Sudoku tools">
-    <button type="button" class="tool" disabled={ctx.done || !canUndo} onclick={undo} data-testid="sudoku-undo"><span aria-hidden="true">↶</span> Undo</button>
-    <button type="button" class="tool" class:on={notes} aria-pressed={notes} disabled={ctx.done} onclick={() => (notes = !notes)} data-testid="sudoku-notes"><span aria-hidden="true">✎</span> Notes</button>
-    <button type="button" class="tool" disabled={ctx.done || open === 0} onclick={hint} data-testid="sudoku-hint"><span aria-hidden="true">💡</span> Hint</button>
+    <button type="button" class="tool" disabled={ctx.done || !canUndo} onclick={undo} data-testid="sudoku-undo"><Icon name="undo" size="22px" /> Undo</button>
+    <button type="button" class="tool" class:on={notes} aria-pressed={notes} disabled={ctx.done} onclick={() => (notes = !notes)} data-testid="sudoku-notes"><Icon name="pencil" size="22px" /> Notes</button>
+    <button type="button" class="tool" disabled={ctx.done || open === 0} onclick={hint} data-testid="sudoku-hint"><Icon name="bulb" size="22px" /> Hint</button>
     <button type="button" class="tool" class:on={st.sm} aria-pressed={st.sm} disabled={ctx.done} onclick={toggleMistakes} data-testid="sudoku-mistakes">
-      <span aria-hidden="true">{st.sm ? '✓' : '○'}</span> Mistakes
+      <Icon name={st.sm ? 'check' : 'eye'} size="22px" /> Mistakes
     </button>
   </div>
 
@@ -209,6 +210,7 @@
   /* the grid rides high; the spare height of a tall phone sits between it and the controls */
   .sudoku :global(.wrap) {
     place-items: start center;
+    padding: 6px 10px;
   }
 
   .cell {
@@ -225,10 +227,10 @@
     border-radius: 0;
     background: var(--surface);
     color: var(--accent);
-    font: inherit;
-    font-size: calc(min(100cqw, 100cqh) / 9 * 0.6);
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: calc(min(100cqw, 100cqh) / 9 * 0.66);
     line-height: 1;
-    font-weight: 600;
     font-variant-numeric: tabular-nums;
     cursor: pointer;
     touch-action: manipulation;
@@ -237,7 +239,7 @@
   }
   .cell.given {
     color: var(--text);
-    font-weight: 750;
+    font-weight: 600;
   }
   /* strong 3x3 box lines and the outer frame */
   .cell.r2 {
@@ -259,16 +261,16 @@
     border-bottom: 2px solid var(--strong);
   }
   .cell.tl {
-    border-top-left-radius: 10px;
+    border-top-left-radius: 16px;
   }
   .cell.tr {
-    border-top-right-radius: 10px;
+    border-top-right-radius: 16px;
   }
   .cell.bl {
-    border-bottom-left-radius: 10px;
+    border-bottom-left-radius: 16px;
   }
   .cell.br {
-    border-bottom-right-radius: 10px;
+    border-bottom-right-radius: 16px;
   }
 
   .cell.peer {
@@ -321,9 +323,9 @@
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     grid-template-rows: repeat(3, 1fr);
-    font-size: calc(min(100cqw, 100cqh) / 9 * 0.27);
+    font-size: calc(min(100cqw, 100cqh) / 9 * 0.31);
     font-weight: 700;
-    color: var(--muted);
+    color: var(--text);
     pointer-events: none;
   }
   .notes i {
@@ -343,7 +345,8 @@
     padding: 0 14px 2px;
     text-align: center;
     color: var(--muted);
-    font-size: 0.92rem;
+    font-size: 0.95rem;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
   .status span::before {
@@ -381,16 +384,14 @@
     justify-content: center;
     gap: 1px;
     line-height: 1.1;
-    border: 1px solid var(--border);
-    border-radius: 10px;
+    border: 0;
+    border-radius: 14px;
     background: var(--surface);
+    box-shadow: inset 0 0 0 1.5px var(--border);
     color: var(--text);
-    font-weight: 600;
-    font-size: 0.8rem;
+    font-weight: 700;
+    font-size: 0.82rem;
     touch-action: manipulation;
-  }
-  .tool span {
-    font-size: 1rem;
   }
   .tool:active:not(:disabled) {
     filter: brightness(0.92);
@@ -399,8 +400,9 @@
     opacity: 0.45;
   }
   .tool.on {
-    background: color-mix(in srgb, var(--accent) 16%, var(--surface));
-    border-color: var(--accent);
+    background: var(--accent);
+    box-shadow: none;
+    color: var(--accent-ink);
   }
 
   /* the win ripple: a diagonal wave over the grid */

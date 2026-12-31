@@ -1,32 +1,31 @@
+/*
+ * The look: a warm puzzle nook. Milk-tea paper and cocoa ink by day, a lamplit dusk by night, one pastel per game.
+ * Two bundled typefaces (web/src/fonts, SIL OFL 1.1): Fredoka for titles, letters and digits, Nunito for everything read.
+ * Every text/background pair below is at least 4.5:1 (web/src/lib/contrast.test.ts checks them).
+ */
+@font-face {
+  font-family: 'Arcade Text';
+  src: url('./fonts/nunito-latin-wght-normal.woff2') format('woff2');
+  font-weight: 200 1000;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Arcade Round';
+  src: url('./fonts/fredoka-latin-wght-normal.woff2') format('woff2');
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Design tokens. Games read --ok / --near / --miss (they change with the colourblind palette). */
 :root {
-  --font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font: 'Arcade Text', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Arcade Round', 'Arcade Text', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
-  --bg-outer: #e6e2d8;
-  --bg: #f4f1ea;
-  --surface: #ffffff;
-  --surface-2: #ebe7dd;
-  --text: #1c2524;
-  --muted: #5d6b69;
-  --border: #d5d0c4;
-  --accent: #1f6f6b;
-  --accent-ink: #ffffff;
-  --danger: #b3382c;
-  --shadow: 0 6px 24px rgb(0 0 0 / 0.14);
-
-  /* feedback colours: correct / present / absent */
-  --ok: #3a9d5d;
-  --ok-ink: #ffffff;
-  /* --ok is a FILL colour; text that must read as "ok" uses --ok-text (4.5:1 on the surfaces) */
-  --ok-text: #23774a;
-  --near: #e0a82e;
-  --near-ink: #1c1c1c;
-  --miss: #7b8587;
-  --miss-ink: #ffffff;
-
-  --radius: 12px;
-  --radius-sm: 8px;
+  --radius: 16px;
+  --radius-sm: 10px;
   --tap: 44px;
   --gap: 12px;
   --sat: env(safe-area-inset-top, 0px);
@@ -35,68 +34,193 @@
   --sab: env(safe-area-inset-bottom, 0px);
   --sal: env(safe-area-inset-left, 0px);
   --sar: env(safe-area-inset-right, 0px);
+  /* --page is the app's ground; --bg is the ground where you are (GameShell tints it with the game's own colour) */
+  --bg: var(--page);
+  --bg-outer: #f1ddcb;
+  --bg-dot: #e8cfb9;
+  --page: #fdf3e9;
+  --surface: #fffcf8;
+  --surface-2: #f7e6d7;
+  --text: #46302b;
+  --muted: #7a5c52;
+  --border: #e8cfbc;
+  /* the lower lip of a button: what makes it look pressable */
+  --edge: #dcbda6;
+  --accent: #80497a;
+  --accent-ink: #ffffff;
+  --accent-edge: #5f3159;
+  --danger: #b9382c;
+  --danger-ink: #ffffff;
+  --shadow: 0 8px 28px rgb(94 56 38 / 0.22);
+
+  /* feedback colours: correct / present / absent */
+  --ok: #43805a;
+  --ok-ink: #ffffff;
+  /* --ok is a FILL colour; text that must read as "ok" uses --ok-text (4.5:1 on the surfaces) */
+  --ok-text: #2f6d47;
+  --near: #f2bb4f;
+  --near-ink: #46302b;
+  --miss: #846d64;
+  --miss-ink: #ffffff;
+
+  /* one pastel per game (tile, header, the ground it is played on) */
+  --t-guess: #ffd9bf;
+  --t-crossword: #ffe7a6;
+  --t-wordsearch: #cde5f3;
+  --t-sudoku: #cdead4;
+  --t-mystery: #e1d7f4;
+  --t-klondike: #fbd0d6;
+  --t-spider: #d3dbf8;
+  --t-alchemy: #c3eae3;
+  --t-demo: #eadfd6;
+  /* the window on Home */
+  --sky-a: #a9d8ee;
+  --sky-b: #fde9cf;
+  --hill: #a9cf9c;
+  --orb: #ffd772;
+  --wall: #f8d9c4;
+  --wood: #c08a62;
+  --star: 0;
+  /* how much of a game's pastel its ground takes */
+  --tint-part: 40%;
   color-scheme: light;
 }
 
 :root[data-theme='dark'] {
-  --bg-outer: #0b1211;
-  --bg: #14201f;
-  --surface: #1d2c2b;
-  --surface-2: #263836;
-  --text: #e8efee;
-  --muted: #9bb0ad;
-  --border: #33474a;
-  --accent: #4fb8b1;
-  --accent-ink: #082624;
-  --danger: #ef7f72;
-  --shadow: 0 6px 24px rgb(0 0 0 / 0.5);
-  --ok: #3f9d63;
-  --near: #c79a2c;
-  --near-ink: #151515;
-  --miss: #101918; /* eliminated keys recede in dark mode instead of outshining unused ones */
-  --miss-ink: #8a9a98;
-  --ok-text: #6fd197;
+  --bg-outer: #1d1622;
+  --bg-dot: #2a2131;
+  --page: #282030;
+  --surface: #372c40;
+  --surface-2: #46394f;
+  --text: #fbeee0;
+  --muted: #cdb8c4;
+  --border: #57475f;
+  --edge: #1f1826;
+  --accent: #efb3d6;
+  --accent-ink: #3a1c33;
+  --accent-edge: #b57a9f;
+  --danger: #ff9d8a;
+  --danger-ink: #3f120b;
+  --shadow: 0 8px 28px rgb(0 0 0 / 0.5);
+  --ok: #7cc797;
+  --ok-ink: #11291a;
+  --ok-text: #8fd9a9;
+  --near: #f0bd5a;
+  --near-ink: #33210c;
+  --miss: #1e1725; /* eliminated keys recede in dark mode instead of outshining unused ones */
+  --miss-ink: #a893a3;
+  --t-guess: #64443a;
+  --t-crossword: #5c4f2e;
+  --t-wordsearch: #33506a;
+  --t-sudoku: #345744;
+  --t-mystery: #50456f;
+  --t-klondike: #693f4d;
+  --t-spider: #3f4a75;
+  --t-alchemy: #2c5a57;
+  --t-demo: #4a3f50;
+  --sky-a: #1b2350;
+  --sky-b: #57457d;
+  --hill: #2f3a5c;
+  --orb: #fff0c2;
+  --wall: #4a3850;
+  --wood: #8a5f4b;
+  --star: 1;
+  --tint-part: 22%;
   color-scheme: dark;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --bg-outer: #0b1211;
-    --bg: #14201f;
-    --surface: #1d2c2b;
-    --surface-2: #263836;
-    --text: #e8efee;
-    --muted: #9bb0ad;
-    --border: #33474a;
-    --accent: #4fb8b1;
-    --accent-ink: #082624;
-    --danger: #ef7f72;
-    --shadow: 0 6px 24px rgb(0 0 0 / 0.5);
-    --ok: #3f9d63;
-    --near: #c79a2c;
-    --near-ink: #151515;
-    --miss: #101918;
-    --miss-ink: #8a9a98;
-    --ok-text: #6fd197;
+    --bg-outer: #1d1622;
+    --bg-dot: #2a2131;
+    --page: #282030;
+    --surface: #372c40;
+    --surface-2: #46394f;
+    --text: #fbeee0;
+    --muted: #cdb8c4;
+    --border: #57475f;
+    --edge: #1f1826;
+    --accent: #efb3d6;
+    --accent-ink: #3a1c33;
+    --accent-edge: #b57a9f;
+    --danger: #ff9d8a;
+    --danger-ink: #3f120b;
+    --shadow: 0 8px 28px rgb(0 0 0 / 0.5);
+    --ok: #7cc797;
+    --ok-ink: #11291a;
+    --ok-text: #8fd9a9;
+    --near: #f0bd5a;
+    --near-ink: #33210c;
+    --miss: #1e1725; /* eliminated keys recede in dark mode instead of outshining unused ones */
+    --miss-ink: #a893a3;
+    --t-guess: #64443a;
+    --t-crossword: #5c4f2e;
+    --t-wordsearch: #33506a;
+    --t-sudoku: #345744;
+    --t-mystery: #50456f;
+    --t-klondike: #693f4d;
+    --t-spider: #3f4a75;
+    --t-alchemy: #2c5a57;
+    --t-demo: #4a3f50;
+    --sky-a: #1b2350;
+    --sky-b: #57457d;
+    --hill: #2f3a5c;
+    --orb: #fff0c2;
+    --wall: #4a3850;
+    --wood: #8a5f4b;
+    --star: 1;
+    --tint-part: 22%;
     color-scheme: dark;
   }
 }
 
 /* Colourblind-safe palette (blue / orange / grey) */
 :root[data-palette='cb'] {
-  --ok: #2a73d6;
+  --ok: #2468c4;
   --ok-ink: #ffffff;
-  --near: #e8801a;
-  --near-ink: #111111;
-  --ok-text: #1f5fb8;
+  --near: #ee8a24;
+  --near-ink: #2b1606;
+  --ok-text: #1f5aa8;
 }
 :root[data-theme='dark'][data-palette='cb'] {
-  --ok-text: #7fb2ff;
+  --ok: #7fb2ff;
+  --ok-ink: #0b1f3d;
+  --ok-text: #9cc4ff;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light'])[data-palette='cb'] {
-    --ok-text: #7fb2ff;
+    --ok: #7fb2ff;
+    --ok-ink: #0b1f3d;
+    --ok-text: #9cc4ff;
   }
+}
+
+[data-game='guess'] {
+  --tint: var(--t-guess);
+}
+[data-game='crossword'] {
+  --tint: var(--t-crossword);
+}
+[data-game='wordsearch'] {
+  --tint: var(--t-wordsearch);
+}
+[data-game='sudoku'] {
+  --tint: var(--t-sudoku);
+}
+[data-game='mystery'] {
+  --tint: var(--t-mystery);
+}
+[data-game='klondike'] {
+  --tint: var(--t-klondike);
+}
+[data-game='spider'] {
+  --tint: var(--t-spider);
+}
+[data-game='alchemy'] {
+  --tint: var(--t-alchemy);
+}
+[data-game='demo'] {
+  --tint: var(--t-demo);
 }
 
 html.has-update-bar {
@@ -122,7 +246,7 @@ body {
   font-size: 16px;
   line-height: 1.35;
   color: var(--text);
-  background: var(--bg-outer);
+  background: radial-gradient(circle, var(--bg-dot) 0 2.5px, transparent 3px) 0 0 / 28px 28px var(--bg-outer);
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
@@ -144,7 +268,7 @@ body {
 }
 @media (min-width: 560px) {
   #app {
-    box-shadow: 0 0 0 1px var(--border);
+    box-shadow: 0 0 40px rgb(70 40 30 / 0.16);
   }
 }
 /* A card game (meta.layout 'table') uses the whole window while it is open; GameShell sets the attribute. */
@@ -195,27 +319,56 @@ a {
   white-space: nowrap;
 }
 
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  font-weight: 600;
+}
+
+/* A soft button with a lip: it sinks when pressed. The lip is a shadow, so it never changes a layout. */
 .btn {
   min-height: var(--tap);
   padding: 0 18px;
   border-radius: var(--radius);
-  border: 1px solid var(--border);
+  border: 2px solid var(--border);
   background: var(--surface);
-  font-weight: 600;
+  box-shadow: 0 3px 0 var(--edge);
+  font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   text-decoration: none;
+  transition:
+    transform 0.08s ease-out,
+    box-shadow 0.08s ease-out;
+}
+.btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--edge);
 }
 .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
+  box-shadow: 0 3px 0 var(--accent-edge);
+}
+.btn.primary:active:not(:disabled) {
+  box-shadow: 0 1px 0 var(--accent-edge);
 }
 .btn:disabled {
   opacity: 0.5;
   cursor: default;
+  box-shadow: none;
+}
+@media (hover: hover) {
+  .btn:hover:not(:disabled):not(.primary) {
+    background: var(--surface-2);
+  }
+  .btn.primary:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
 }
 .btn.block {
   width: 100%;

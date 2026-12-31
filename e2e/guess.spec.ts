@@ -37,6 +37,7 @@ async function rowText(page: Page, r: number) {
 test('plays the daily to a win at 390x844: feedback, keyboard colours, completion sheet', async ({ page }) => {
   await createProfile(page, uniqueName('Fiv'));
   const answer = answerFor(dailySeed('guess', today()));
+  await expect(page.getByTestId('daily-tally')).toHaveText('0 of 7 dailies done');
   await page.getByTestId('play-guess').click();
   await expect(page).toHaveURL(/\/play\/guess$/);
   await expect(page.getByTestId('shell-subtitle')).toContainText('Daily');
@@ -88,6 +89,7 @@ test('plays the daily to a win at 390x844: feedback, keyboard colours, completio
   // Home shows today's daily as solved
   await page.getByTestId('shell-home').click();
   await expect(page.getByTestId('status-guess')).toContainText('✓');
+  await expect(page.getByTestId('daily-tally')).toHaveText('1 of 7 dailies done');
 });
 
 test('two devices play the same daily word and both solve it', async ({ browser }) => {
@@ -235,10 +237,10 @@ test('tiles and keys follow the colourblind palette tokens (blue and orange, nev
   const m = feedback(w, answer);
   const tile = (state: string) => page.locator(`[data-testid^="tile-0-"][data-state="${state}"]`).first();
   const bg = (loc: ReturnType<typeof tile>) => loc.evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(await bg(tile('ok'))).toBe('rgb(42, 115, 214)');
-  expect(await bg(tile('near'))).toBe('rgb(232, 128, 26)');
+  expect(await bg(tile('ok'))).toBe('rgb(36, 104, 196)');
+  expect(await bg(tile('near'))).toBe('rgb(238, 138, 36)');
   const keyOk = page.locator(`[data-key="${w[m.indexOf(2)]}"]`);
-  expect(await keyOk.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(42, 115, 214)');
+  await expect(keyOk).toHaveCSS('background-color', 'rgb(36, 104, 196)'); // the key fades to it
 });
 
 test('the final guess is saved at once: a reload while its tiles are still turning keeps it', async ({ page }) => {

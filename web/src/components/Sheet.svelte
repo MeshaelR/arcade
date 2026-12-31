@@ -82,7 +82,7 @@
     z-index: 40;
     border: 0;
     padding: 0;
-    background: rgb(0 0 0 / 0.45);
+    background: rgb(48 28 34 / 0.5);
     animation: fade 0.15s ease-out;
   }
   .sheet {
@@ -97,22 +97,23 @@
     max-height: 85dvh;
     overflow-y: auto;
     background: var(--surface);
-    border-radius: 20px 20px 0 0;
+    border-radius: 28px 28px 0 0;
     padding: 8px 20px calc(20px + var(--sab));
     box-shadow: var(--shadow);
-    animation: rise 0.2s ease-out;
+    animation: rise 0.28s cubic-bezier(0.2, 1.2, 0.4, 1);
     outline: none;
   }
   .grab {
-    width: 40px;
-    height: 4px;
-    border-radius: 2px;
+    width: 48px;
+    height: 5px;
+    border-radius: 3px;
     background: var(--border);
     margin: 4px auto 12px;
   }
   h2 {
-    margin: 0 0 12px;
-    font-size: 1.35rem;
+    margin: 0 0 10px;
+    font-size: 1.6rem;
+    line-height: 1.15;
   }
   /* a phone on its side: the sheet may use the whole height, so nothing opens below the fold (a card table's done sheet is 250-300 px) */
   @media (orientation: landscape) and (max-height: 480px) and (min-aspect-ratio: 3/2) {

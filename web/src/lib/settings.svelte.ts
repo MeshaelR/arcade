@@ -27,8 +27,8 @@ export function applySettings(): void {
   // The browser / status bar colour follows the override too (the two tags are keyed on the system scheme).
   const light = document.getElementById('tc-light');
   const dark = document.getElementById('tc-dark');
-  light?.setAttribute('content', settings.theme === 'dark' ? '#14201f' : '#f4f1ea');
-  dark?.setAttribute('content', settings.theme === 'light' ? '#f4f1ea' : '#14201f');
+  light?.setAttribute('content', settings.theme === 'dark' ? '#282030' : '#fdf3e9');
+  dark?.setAttribute('content', settings.theme === 'light' ? '#fdf3e9' : '#282030');
   if (settings.palette === 'cb') r.setAttribute('data-palette', 'cb');
   else r.removeAttribute('data-palette');
 }

@@ -33,10 +33,11 @@
     min-height: 0;
     padding: 0;
     border: 2px solid var(--border);
-    border-radius: 6px;
+    border-radius: 10px;
     background: var(--surface);
     color: var(--text);
-    font-weight: 700;
+    font-family: var(--font-display);
+    font-weight: 600;
     font-size: clamp(1rem, 6cqmin, 2rem);
     text-transform: uppercase;
   }

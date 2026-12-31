@@ -27,6 +27,9 @@
   import { incomingWins } from '../../../games/core/merge';
   import type { GameCtx, GameLogic, GameProps } from '../../../games/core/types';
   import { registry } from '../games/registry';
+  import Cat from './Cat.svelte';
+  import GameIcon from './GameIcon.svelte';
+  import Icon from './Icon.svelte';
   import { fmtTime } from '../lib/format';
   import { haptic } from '../lib/haptics';
   import type { Plan } from '../lib/plan';
@@ -444,14 +447,14 @@
   <!-- one box for the header and its bars: transparent in portrait, one compact row for a table on its side -->
   <div class="top" data-testid="shell-top">
   <header class="hdr">
-    <IconButton label="Home" onclick={home} testid="shell-home">←</IconButton>
+    <IconButton label="Home" onclick={home} testid="shell-home"><Icon name="home" size="25px" /></IconButton>
     <div class="title">
-      <strong>{meta.icon} {meta.name}</strong>
+      <strong><GameIcon game={meta.id} /> {meta.name}</strong>
       <small data-testid="shell-subtitle">{subtitle}</small>
     </div>
     {#if tableLayout}{@render resultBar()}{/if}
     {#if mode !== 'sandbox'}<div class="time" data-testid="shell-timer" aria-label="Elapsed time">{fmtTime(elapsed)}</div>{/if}
-    <IconButton label="Puzzle info" onclick={() => (infoOpen = true)} testid="shell-info">ⓘ</IconButton>
+    <IconButton label="Puzzle info" onclick={() => (infoOpen = true)} testid="shell-info"><Icon name="help" size="25px" /></IconButton>
   </header>
 
   {#if mode === 'random'}
@@ -463,7 +466,7 @@
         </select>
       {/if}
       <span class="spacer"></span>
-      <button type="button" class="chip" onclick={copyLink} data-testid="copy-link">🔗 Copy link</button>
+      <button type="button" class="chip" onclick={copyLink} data-testid="copy-link"><Icon name="link" size="18px" /> Copy link</button>
     </div>
   {/if}
   {#if !tableLayout}{@render resultBar()}{/if}
@@ -472,7 +475,7 @@
   <main class="stage" class:sideways aria-busy={phase === 'loading'}>
     {#if sideways}
       <div class="turn" role="status" data-testid="turn-upright">
-        <span class="turn-icon" aria-hidden="true">↻</span>
+        <Cat size="84px" />
         <p><strong>Turn your phone upright</strong></p>
         <p class="muted">The puzzle waits here, and the clock is paused.</p>
       </div>
@@ -508,18 +511,25 @@
 </div>
 
 <Sheet open={infoOpen} title={`${meta.name}`} onclose={() => (infoOpen = false)} testid="info-sheet">
-  <p class="blurb">{meta.blurb}</p>
+  <p class="lead">{meta.blurb}</p>
+  {#if meta.howTo}
+    <ul class="how">
+      {#each meta.howTo as line (line)}<li>{line}</li>{/each}
+    </ul>
+  {/if}
+  {#if meta.keys}<p class="blurb keys">{meta.keys}</p>{/if}
   <p class="blurb">
     {#if mode === 'daily'}Today's daily puzzle ({dayLabel(plan.day!)}). Everyone in the house gets the same one.{:else if mode === 'random'}Random puzzle #{plan.seed}. Share the link and the other player gets the same puzzle.{:else}One persistent sandbox. It saves as you go.{/if}
   </p>
   <div class="actions" class:rowed={tableLayout}>
-    {#if mode !== 'sandbox'}<button type="button" class="btn block" onclick={newRandom} data-testid="new-random">🎲 New random puzzle</button>{/if}
-    {#if mode === 'random'}<button type="button" class="btn block" onclick={copyLink} data-testid="info-copy-link">🔗 Copy link</button>{/if}
-    <button type="button" class="btn block" onclick={home}>Home</button>
+    {#if mode !== 'sandbox'}<button type="button" class="btn block" onclick={newRandom} data-testid="new-random"><Icon name="dice" /> New random puzzle</button>{/if}
+    {#if mode === 'random'}<button type="button" class="btn block" onclick={copyLink} data-testid="info-copy-link"><Icon name="link" /> Copy link</button>{/if}
+    <button type="button" class="btn block" onclick={home}><Icon name="home" /> Home</button>
   </div>
 </Sheet>
 
 <Sheet open={doneOpen} title={solved ? 'Solved!' : 'Missed'} onclose={() => (doneOpen = false)} testid="done-sheet">
+  <div class="cat"><Cat mood={solved ? 'cheer' : 'oops'} size="112px" /></div>
   <dl class="stats">
     <div><dt>Time</dt><dd data-testid="done-time">{fmtTime(stats.timeMs)}</dd></div>
     <div><dt>Moves</dt><dd>{stats.moves}</dd></div>
@@ -527,9 +537,9 @@
   </dl>
   {#if mode === 'daily'}<p class="blurb">Your result is on the household board. Come back tomorrow for the next daily.</p>{/if}
   <div class="actions" class:rowed={tableLayout}>
-    <button type="button" class="btn primary block" onclick={share} data-testid="share">Share</button>
-    {#if mode !== 'sandbox'}<button type="button" class="btn block" onclick={newRandom} data-testid="done-new-random">🎲 New random puzzle</button>{/if}
-    <button type="button" class="btn block" onclick={home} data-testid="done-home">Home</button>
+    <button type="button" class="btn primary block" onclick={share} data-testid="share"><Icon name="share" /> Share</button>
+    {#if mode !== 'sandbox'}<button type="button" class="btn block" onclick={newRandom} data-testid="done-new-random"><Icon name="dice" /> New random puzzle</button>{/if}
+    <button type="button" class="btn block" onclick={home} data-testid="done-home"><Icon name="home" /> Home</button>
   </div>
 </Sheet>
 
@@ -539,6 +549,9 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+    /* the ground takes a breath of the game's own colour */
+    --bg: color-mix(in srgb, var(--tint, var(--page)) var(--tint-part), var(--page));
+    background: var(--bg);
   }
   .top {
     display: contents;
@@ -559,7 +572,9 @@
     line-height: 1.15;
   }
   .title strong {
-    font-size: 1.05rem;
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 1.2rem;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -595,8 +610,8 @@
     gap: 8px;
     min-height: calc(var(--tap) + 8px);
     padding: 4px 12px;
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
+    margin: 0 8px 4px;
+    border-radius: var(--radius);
     background: var(--surface);
   }
   .sub.result {
@@ -612,18 +627,25 @@
   }
   select {
     min-height: var(--tap);
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--bg);
+    border-radius: 12px;
+    border: 2px solid var(--border);
+    background: var(--surface);
+    font-weight: 700;
     padding: 0 8px;
   }
   .chip {
     min-height: var(--tap);
     padding: 0 12px;
     border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--bg);
-    font-weight: 600;
+    border: 2px solid var(--border);
+    background: var(--surface);
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .chip:active {
+    background: var(--surface-2);
   }
   /* the table's result chip lives in the header row (see resultBar): no box of its own */
   .result-chip {
@@ -771,10 +793,45 @@
   .turn p {
     margin: 4px 0;
   }
-  .turn-icon {
-    display: block;
-    font-size: 2.4rem;
-    line-height: 1.1;
+  .turn :global(svg) {
+    margin: 0 auto;
+  }
+  .lead {
+    margin: 0 0 10px;
+    font-size: 1.05rem;
+  }
+  .how {
+    margin: 0 0 12px;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 7px;
+  }
+  .how li {
+    position: relative;
+    padding-left: 22px;
+  }
+  .how li::before {
+    content: '';
+    position: absolute;
+    left: 3px;
+    top: 0.42em;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--near);
+  }
+  .keys {
+    display: none;
+  }
+  @media (pointer: fine) {
+    .keys {
+      display: block;
+    }
+  }
+  .cat {
+    float: right;
+    margin: -52px 0 -10px 12px;
   }
   .muted {
     color: var(--muted);
@@ -806,6 +863,7 @@
     gap: 8px;
     margin: 0 0 12px;
     text-align: center;
+    clear: both;
   }
   .stats div {
     background: var(--surface-2);
@@ -813,13 +871,14 @@
     padding: 10px 4px;
   }
   dt {
-    font-size: 0.8rem;
+    font-size: 0.85rem;
     color: var(--muted);
   }
   dd {
     margin: 2px 0 0;
-    font-size: 1.4rem;
-    font-weight: 800;
+    font-family: var(--font-display);
+    font-size: 1.5rem;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
   /* a table on its side has little height: the sheet's buttons stand in one row, and the stats are slimmer */
@@ -843,6 +902,9 @@
     }
     .blurb {
       margin-bottom: 8px;
+    }
+    .cat {
+      display: none;
     }
   }
 </style>

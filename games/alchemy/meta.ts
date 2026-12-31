@@ -10,5 +10,10 @@ export const meta: GameMeta = {
     { id: 'sandbox', label: 'Sandbox' },
   ],
   dailyVariant: 'sandbox',
-  blurb: 'Combine elements to discover new ones.',
+  blurb: 'Combine elements to discover new ones. There are 120 to find.',
+  howTo: [
+    'Tap two elements to mix them.',
+    'A faded element has nothing new left to make.',
+    'Your collection is saved as you go, so come back any time.',
+  ],
 };

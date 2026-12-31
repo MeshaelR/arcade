@@ -27,8 +27,10 @@
   .toast {
     background: var(--text);
     color: var(--bg);
-    padding: 10px 16px;
-    border-radius: 999px;
+    padding: 11px 18px;
+    border-radius: 22px;
+    font-weight: 700;
+    text-align: center;
     font-size: 0.95rem;
     max-width: 90%;
     box-shadow: var(--shadow);

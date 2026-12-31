@@ -7,6 +7,7 @@
   import type { AlchemyState } from '../../../../games/alchemy/engine';
   import type { GameProps } from '../../../../games/core/types';
   import Sheet from '../../components/Sheet.svelte';
+  import Icon from '../../components/Icon.svelte';
   import { ui } from '../../lib/ui.svelte';
 
   let { puzzle, state: st, update, ctx }: GameProps<AlchemyPuzzle, AlchemyState> = $props();
@@ -218,7 +219,7 @@
       </div>
       <div class="bar" aria-hidden="true"><i style:width={`${(count / total) * 100}%`}></i></div>
       <button type="button" class="hint" onclick={hint} disabled={ctx.done || complete} data-testid="hint-btn" aria-label={`Hint (${st.hints} used)`}>
-        <span aria-hidden="true">💡</span> Hint{#if st.hints > 0}<b data-testid="hint-count">{st.hints}</b>{/if}
+        <Icon name="bulb" size="21px" /> Hint{#if st.hints > 0}<b data-testid="hint-count">{st.hints}</b>{/if}
       </button>
     </div>
     <div class="find">
@@ -238,11 +239,11 @@
           data-testid="search"
         />
         {#if query}
-          <button type="button" class="clear" aria-label="Clear search" onclick={() => (query = '')} data-testid="search-clear">×</button>
+          <button type="button" class="clear" aria-label="Clear search" onclick={() => (query = '')} data-testid="search-clear"><Icon name="close" size="20px" /></button>
         {/if}
       </div>
       <button type="button" class="sort" onclick={toggleSort} data-testid="sort-toggle" aria-label={sort === 'recent' ? 'Sorted by recent. Switch to A to Z' : 'Sorted A to Z. Switch to recent'}>
-        {#if sort === 'recent'}<span aria-hidden="true">🕘</span> Recent{:else}<span aria-hidden="true">🔤</span> A–Z{/if}
+        {#if sort === 'recent'}<Icon name="clock" size="20px" /> Recent{:else}<Icon name="az" size="22px" /> A–Z{/if}
       </button>
     </div>
   </div>
@@ -355,7 +356,10 @@
     font-variant-numeric: tabular-nums;
   }
   .count strong {
-    font-size: 1.35rem;
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 1.7rem;
+    line-height: 1;
   }
   .count span {
     color: var(--muted);
@@ -371,16 +375,17 @@
   .bar {
     flex: 1;
     min-width: 24px;
-    height: 8px;
-    border-radius: 4px;
-    background: var(--surface-2);
+    height: 14px;
+    border-radius: 7px;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1.5px var(--border);
     overflow: hidden;
   }
   .bar i {
     display: block;
     height: 100%;
-    background: var(--accent);
-    border-radius: 4px;
+    background: var(--ok);
+    border-radius: 7px;
     transition: width 0.35s ease-out;
   }
   .hint,
@@ -388,9 +393,9 @@
     min-height: var(--tap);
     padding: 0 14px;
     border-radius: var(--radius);
-    border: 1px solid var(--border);
+    border: 2px solid var(--border);
     background: var(--surface);
-    font-weight: 600;
+    font-weight: 700;
     font-size: 0.95rem;
     display: inline-flex;
     align-items: center;
@@ -427,7 +432,7 @@
     height: var(--tap);
     padding: 0 44px 0 14px;
     border-radius: var(--radius);
-    border: 1px solid var(--border);
+    border: 2px solid var(--border);
     background: var(--surface);
     font-size: 16px;
     -webkit-appearance: none;
@@ -486,15 +491,15 @@
     color: var(--muted);
   }
   .cell {
-    min-height: 66px;
+    min-height: 74px;
     padding: 6px 2px 5px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 1px;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
+    border-radius: 18px;
+    border: 2px solid transparent;
     background: var(--surface);
     touch-action: manipulation;
     transition:
@@ -507,7 +512,7 @@
     transform: scale(0.94);
   }
   .emo {
-    font-size: 1.75rem;
+    font-size: 1.9rem;
     line-height: 1.15;
     filter: var(--emo-edge, none);
   }
@@ -523,8 +528,8 @@
   .nm {
     max-width: 100%;
     padding: 0 3px;
-    font-size: 0.75rem;
-    font-weight: 600;
+    font-size: 0.8rem;
+    font-weight: 700;
     line-height: 1.2;
     white-space: nowrap;
     overflow: hidden;
@@ -559,9 +564,9 @@
     align-items: center;
     gap: 14px;
     padding: 12px 16px;
-    border-radius: 16px;
+    border-radius: 24px;
     background: var(--surface);
-    border: 2px solid var(--accent);
+    border: 3px solid var(--accent);
     box-shadow: var(--shadow);
     pointer-events: none;
     animation:
@@ -582,13 +587,13 @@
   .card small {
     color: var(--accent);
     font-weight: 700;
-    font-size: 0.75rem;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    font-size: 0.88rem;
   }
   .card strong {
-    font-size: 1.3rem;
-    line-height: 1.2;
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 1.5rem;
+    line-height: 1.15;
   }
   .card .why {
     color: var(--text);
@@ -604,14 +609,15 @@
     flex: none;
     padding: 8px 12px calc(10px + var(--sab));
     background: var(--surface);
-    border-top: 1px solid var(--border);
-    box-shadow: 0 -4px 14px rgb(0 0 0 / 0.06);
+    border-radius: 26px 26px 0 0;
+    box-shadow: 0 -4px 14px rgb(94 56 38 / 0.1);
   }
   .status {
     margin: 0 0 8px;
     min-height: 1.35em;
     color: var(--muted);
-    font-size: 0.88rem;
+    font-size: 0.95rem;
+    font-weight: 600;
     text-align: center;
     white-space: nowrap;
     overflow: hidden;
@@ -634,8 +640,8 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    border-radius: var(--radius);
-    border: 2px dashed var(--border);
+    border-radius: 20px;
+    border: 2.5px dashed var(--edge);
     background: var(--bg);
     padding: 4px;
     transition: border-color 0.15s, background 0.15s;
@@ -647,9 +653,9 @@
   }
   .slot .ph {
     color: var(--muted);
+    font-family: var(--font-display);
+    font-weight: 600;
     font-size: 1.4rem;
-    font-weight: 700;
-    opacity: 0.6;
   }
   .slot .emo.pop {
     animation: popin 0.18s ease-out;

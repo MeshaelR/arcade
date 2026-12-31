@@ -5,7 +5,7 @@
     var r = document.documentElement;
     if (s.theme === 'light' || s.theme === 'dark') {
       r.setAttribute('data-theme', s.theme);
-      var c = s.theme === 'dark' ? '#14201f' : '#f4f1ea'; // status-bar colour follows the override
+      var c = s.theme === 'dark' ? '#282030' : '#fdf3e9'; // status-bar colour follows the override
       document.getElementById('tc-light').setAttribute('content', c);
       document.getElementById('tc-dark').setAttribute('content', c);
     }

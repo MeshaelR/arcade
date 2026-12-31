@@ -25,13 +25,14 @@
     justify-content: center;
     background: transparent;
     border: 0;
-    border-radius: var(--radius);
+    border-radius: 999px;
     font-size: 1.25rem;
     line-height: 1;
     color: var(--text);
   }
   .icon-btn:active {
     background: var(--surface-2);
+    transform: scale(0.94);
   }
   .icon-btn.active {
     background: var(--surface-2);

@@ -11,5 +11,11 @@ export const meta: GameMeta = {
   dailyVariant: 'normal',
   // the last row takes about 1.1 s to flip, and a win bounces after that
   completeDelayMs: 1700,
-  blurb: 'Guess the five-letter word in six tries. Green is right, yellow is in the word elsewhere, grey is not in it.',
+  blurb: 'Guess the five-letter word in six tries.',
+  howTo: [
+    'Green: the letter is right where you put it.',
+    'Yellow: the letter is in the word, but somewhere else.',
+    'Grey: the letter is not in the word.',
+    'Hard mode makes you reuse every letter you have found.',
+  ],
 };

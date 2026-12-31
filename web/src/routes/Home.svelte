@@ -3,6 +3,9 @@
   import type { GameMeta } from '../../../games/core/types';
   import Avatar from '../components/Avatar.svelte';
   import AppHeader from '../components/AppHeader.svelte';
+  import GameIcon from '../components/GameIcon.svelte';
+  import Icon from '../components/Icon.svelte';
+  import Nook from '../components/Nook.svelte';
   import { registry } from '../games/registry';
   import { board } from '../lib/board.svelte';
   import { fmtTime } from '../lib/format';
@@ -102,6 +105,16 @@
     board.data ? [...board.data.players].sort((a, b) => Number(b.id === profile.current?.id) - Number(a.id === profile.current?.id)) : [],
   );
 
+  // The hero: a greeting, and one bead per daily, filled as they are finished.
+  const hour = new Date().getHours();
+  const greeting = (() => {
+    const h = hour;
+    return h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  })();
+  const dailies = $derived(games.filter((g) => g.kind === 'puzzle' && !g.hidden));
+  const beads = $derived(dailies.map((g) => ({ id: g.id, done: byKey.get(dailyKey(g.id, day))?.done === true })));
+  const doneToday = $derived(beads.filter((b) => b.done).length);
+
   const streakOf = (id: string) => mine?.games[id]?.streak ?? 0;
 
   /** Random puzzles stay on the Continue row for this long after the last move, and only the latest few. */
@@ -145,40 +158,53 @@
 
 <AppHeader title="Arcade">
   {#snippet right()}
-    <a class="gear" href="/about" aria-label="Settings" data-testid="settings-link">⚙</a>
+    <a class="gear" href="/about" aria-label="Settings" data-testid="settings-link"><Icon name="gear" size="26px" /></a>
     <Avatar />
   {/snippet}
 </AppHeader>
 
 <div class="page">
+  <section class="hero" aria-label="Today at a glance">
+    <div class="scene"><Nook night={hour < 6 || hour >= 18} /></div>
+    <div class="hello">
+      <p class="greet">{greeting},<br /><b>{profile.current?.name}</b></p>
+      <p class="tally" data-testid="daily-tally">{doneToday === dailies.length ? 'All done today!' : `${doneToday} of ${dailies.length} dailies done`}</p>
+      <div class="beads" aria-hidden="true">
+        {#each beads as b (b.id)}<i class:on={b.done}></i>{/each}
+      </div>
+    </div>
+  </section>
+
   {#if cont.length}
     <section aria-label="Continue">
       <h2>Continue</h2>
       <div class="cont" data-testid="continue-row">
         {#each cont as c (c.key)}
-          <a class="chip" href={c.href} data-testid={`continue-${c.key}`}>{c.m.icon} {c.m.name} <small>{c.label}</small></a>
+          <a class="chip" href={c.href} data-game={c.m.id} data-testid={`continue-${c.key}`}><GameIcon game={c.m.id} size="30px" /> {c.m.name} <small>{c.label}</small></a>
         {/each}
       </div>
     </section>
   {/if}
 
   <section aria-label="Games">
-    <h2>Today <small>{dayLabel(day)}</small></h2>
+    <h2>Today's puzzles <small>{dayLabel(day)}</small></h2>
     <div class="grid" data-testid="tiles">
       {#each games as g (g.id)}
         {@const st = status(g)}
         {@const streak = g.kind === 'sandbox' ? 0 : streakOf(g.id)}
-        <div class="tile" data-testid={`tile-${g.id}`}>
+        <div class="tile" data-game={g.id} data-testid={`tile-${g.id}`}>
           <a class="main" href={playHref(g.id)} data-testid={`play-${g.id}`}>
-            <span class="icon" aria-hidden="true">{g.icon}</span>
+            <GameIcon game={g.id} size="52px" />
             <span class="name">{g.name}</span>
-            <span class="status {st.cls}" data-testid={`status-${g.id}`}>{st.text}</span>
-            {#if streak > 0}<span class="streak" data-testid={`streak-${g.id}`} title="Day streak">🔥 {streak}</span>{/if}
+            <span class="line">
+              <span class="status {st.cls}" data-testid={`status-${g.id}`}>{st.text}</span>
+              {#if streak > 0}<span class="streak" data-testid={`streak-${g.id}`} title="Day streak"><Icon name="flame" size="15px" weight={2.6} />{streak}</span>{/if}
+            </span>
           </a>
           {#if g.kind === 'puzzle'}
-            <button type="button" class="rnd" onclick={() => randomPuzzle(g)} data-testid={`random-${g.id}`}>🎲 Random</button>
+            <button type="button" class="rnd" aria-label={`Random ${g.name}`} onclick={() => randomPuzzle(g)} data-testid={`random-${g.id}`}><Icon name="dice" size="18px" /> Random</button>
           {:else}
-            <span class="rnd note">♾ Play any time</span>
+            <span class="rnd note"><Icon name="loop" size="18px" /> Endless</span>
           {/if}
         </div>
       {/each}
@@ -208,11 +234,11 @@
           <tbody>
             {#each games as g (g.id)}
               <tr>
-                <th scope="row"><span aria-hidden="true">{g.icon}</span><span class="gname"> {g.name}</span></th>
+                <th scope="row"><GameIcon game={g.id} size="28px" /><span class="gname"> {g.name}</span></th>
                 {#each columns as p (p.id)}
                   {@const c = p.games[g.id]}
                   <td class:me={p.id === profile.current?.id} data-testid={`board-${p.name}-${g.id}`}>
-                    <span class="val">{cell(c, g)}</span>{#if c && c.streak > 0}<span class="fl">🔥{c.streak}</span>{/if}
+                    <span class="val" class:done={c?.daily?.solved}>{cell(c, g)}</span>{#if c && c.streak > 0}<span class="fl"><Icon name="flame" size="14px" weight={2.6} />{c.streak}</span>{/if}
                   </td>
                 {/each}
               </tr>
@@ -229,126 +255,240 @@
     margin-bottom: 20px;
   }
   h2 {
-    margin: 8px 0;
-    font-size: 1rem;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--muted);
+    margin: 12px 2px 10px;
+    font-size: 1.3rem;
+    line-height: 1.15;
   }
   h2 small {
-    text-transform: none;
-    letter-spacing: 0;
-    font-weight: 400;
+    margin-left: 4px;
+    font-family: var(--font);
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .hero {
+    position: relative;
+    height: 132px;
+    margin: 2px 0 14px;
+    border-radius: 26px;
+    background: var(--wall);
+    overflow: hidden;
+  }
+  .scene {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: 200px;
+  }
+  .hello {
+    position: relative;
+    height: 100%;
+    width: calc(100% - 158px);
+    padding: 13px 0 13px 16px;
+    display: flex;
+    flex-direction: column;
+  }
+  .hello p {
+    margin: 0;
+  }
+  .greet {
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.15rem;
+    line-height: 1.15;
+  }
+  .greet b {
+    display: block;
+    font-weight: 600;
+    font-size: 1.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .greet br {
+    display: none;
+  }
+  .hello .tally {
+    margin-top: auto;
+    font-size: 0.9rem;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .beads {
+    display: flex;
+    gap: 5px;
+    margin-top: 7px;
+  }
+  .beads i {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    border: 2px solid color-mix(in srgb, var(--text) 45%, transparent);
+  }
+  .beads i.on {
+    border-color: var(--ok);
+    background: var(--ok);
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
   }
   .tile {
+    position: relative;
     display: flex;
     flex-direction: column;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    overflow: hidden;
+    background: var(--tint, var(--surface));
+    border-radius: 24px;
+    box-shadow: 0 4px 0 color-mix(in srgb, var(--tint, var(--surface)) 82%, #5a2f20);
+    transition: transform 0.12s ease-out;
+  }
+  @media (hover: hover) {
+    .tile:hover {
+      transform: translateY(-2px);
+    }
   }
   .main {
-    position: relative;
     flex: 1;
-    min-height: 104px;
-    padding: 12px;
+    min-height: 128px;
+    padding: 10px 12px 11px;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    align-items: flex-start;
+    border-radius: 24px;
     text-decoration: none;
   }
-  .icon {
-    font-size: 1.9rem;
-    line-height: 1.1;
+  .main:active {
+    background: color-mix(in srgb, var(--text) 6%, transparent);
   }
   .name {
-    font-weight: 700;
+    margin-top: 7px;
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 1.18rem;
+    line-height: 1.15;
   }
   .status {
-    font-size: 0.9rem;
-    color: var(--muted);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.92rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--text);
+  }
+  .line {
+    max-width: 100%;
+    min-height: 25px;
+    margin-top: 2px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .status.ok,
+  .status.prog,
+  .status.miss {
+    padding: 1px 10px;
+    border-radius: 999px;
+    background: var(--surface);
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
   }
   .status.ok {
-    color: var(--ok-text);
-    font-weight: 700;
+    background: var(--ok);
+    color: var(--ok-ink);
   }
   .status.prog {
     color: var(--accent);
-    font-weight: 600;
   }
   .status.miss {
     color: var(--danger);
   }
   .streak {
-    position: absolute;
-    top: 10px;
-    right: 10px;
-    font-weight: 700;
-    font-size: 0.9rem;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    font-weight: 800;
+    font-size: 0.92rem;
   }
   .rnd {
+    position: absolute;
+    top: 8px;
+    right: 8px;
     min-height: var(--tap);
-    border: 0;
-    border-top: 1px solid var(--border);
-    background: var(--surface-2);
-    font-size: 0.9rem;
-    font-weight: 600;
-  }
-  .rnd.note {
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--muted);
-    font-weight: 500;
+    gap: 5px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 17px;
+    background: color-mix(in srgb, var(--surface) 72%, transparent);
+    font-size: 0.88rem;
+    font-weight: 700;
+  }
+  button.rnd:active {
+    background: var(--surface);
+  }
+  .rnd.note {
+    background: none;
+    font-weight: 600;
+  }
+  /* a narrow phone: the word stays, its little picture goes, so the pill keeps clear of the character */
+  @media (max-width: 379px) {
+    .rnd {
+      padding: 0 12px;
+    }
+    .rnd :global(svg) {
+      display: none;
+    }
   }
   .cont {
     display: flex;
-    gap: 8px;
+    gap: 10px;
+    margin: 0 -16px;
+    padding: 0 16px 6px;
     overflow-x: auto;
-    padding-bottom: 4px;
+    scrollbar-width: none;
   }
   .chip {
     flex: none;
-    min-height: var(--tap);
+    min-height: 52px;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 0 14px;
+    gap: 8px;
+    padding: 0 18px 0 12px;
     border-radius: 999px;
-    background: var(--surface);
-    border: 1px solid var(--border);
+    background: var(--tint, var(--surface));
     text-decoration: none;
-    font-weight: 600;
+    font-weight: 700;
   }
   .chip small {
-    color: var(--muted);
-    font-weight: 400;
+    font-size: 0.88rem;
+    font-weight: 600;
   }
   .gear {
     width: var(--tap);
     height: var(--tap);
     display: grid;
     place-items: center;
-    font-size: 1.4rem;
+    border-radius: 50%;
     text-decoration: none;
     color: var(--muted);
   }
   .wrap {
     overflow-x: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border: 2px solid var(--border);
+    border-radius: 22px;
     /* scroll shadows: a soft edge appears on the side that has more columns hidden beyond it */
     background:
       linear-gradient(to right, var(--surface) 30%, transparent) left center / 24px 100% no-repeat local,
       linear-gradient(to left, var(--surface) 30%, transparent) right center / 24px 100% no-repeat local,
-      radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 0.22), transparent) left center / 10px 100% no-repeat scroll,
-      radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 0.22), transparent) right center / 10px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 0 50%, rgb(94 56 38 / 0.3), transparent) left center / 10px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, rgb(94 56 38 / 0.3), transparent) right center / 10px 100% no-repeat scroll,
       var(--surface);
   }
   table {
@@ -418,9 +558,14 @@
   .val {
     font-variant-numeric: tabular-nums;
   }
+  .val.done {
+    color: var(--ok-text);
+    font-weight: 800;
+  }
   .fl {
-    margin-left: 6px;
+    margin-left: 7px;
     font-size: 0.85rem;
+    font-weight: 700;
   }
   .muted {
     color: var(--muted);

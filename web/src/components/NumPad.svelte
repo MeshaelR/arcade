@@ -1,6 +1,7 @@
 <script lang="ts">
   import { haptic } from '../lib/haptics';
   import { ui } from '../lib/ui.svelte';
+  import Icon from './Icon.svelte';
 
   /**
    * 1-9 + erase + notes toggle. `remaining[n-1]` (optional) = how many of digit n are still to place;
@@ -48,11 +49,11 @@
 
 <div class="pad" role="group" aria-label="Number pad" data-testid="numpad">
   {#each [1, 2, 3, 4, 5, 6, 7, 8, 9] as n (n)}
-    <button type="button" class="k" disabled={disabled} class:dim={remaining?.[n - 1] === 0} onclick={() => num(n)}>{n}</button>
+    <button type="button" class="k" disabled={disabled} class:dim={remaining?.[n - 1] === 0} onclick={() => num(n)}>{n}{#if remaining}<small aria-hidden="true">{remaining[n - 1] === 0 ? 'done' : `${remaining[n - 1]} left`}</small>{/if}</button>
   {/each}
-  <button type="button" class="k erase" {disabled} aria-label="Erase" onclick={erase}>⌫</button>
+  <button type="button" class="k erase" {disabled} aria-label="Erase" onclick={erase}><Icon name="erase" size="26px" /></button>
   {#if showNotes}
-    <button type="button" class="notes" class:on={notes} aria-pressed={notes} onclick={() => (notes = !notes)}>✎ Notes {notes ? 'on' : 'off'}</button>
+    <button type="button" class="notes" class:on={notes} aria-pressed={notes} onclick={() => (notes = !notes)}><Icon name="pencil" /> Notes {notes ? 'on' : 'off'}</button>
   {/if}
 </div>
 
@@ -67,19 +68,40 @@
     -webkit-user-select: none;
   }
   .k {
-    height: 52px;
+    position: relative;
+    height: 54px;
     min-height: var(--tap);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
     border: 0;
-    border-radius: 10px;
-    background: var(--surface-2);
-    font-size: 1.4rem;
-    font-weight: 700;
+    border-radius: 11px;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1.5px var(--border), 0 3px 0 var(--edge);
+    color: var(--text);
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.6rem;
+    line-height: 1;
   }
   .k:active:not(:disabled) {
-    filter: brightness(0.9);
+    transform: translateY(2px);
+    box-shadow: inset 0 0 0 1.5px var(--border), 0 1px 0 var(--edge);
+  }
+  .k small {
+    margin-top: 2px;
+    font-family: var(--font);
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: var(--muted);
+  }
+  .k.erase {
+    background: var(--surface-2);
   }
   .k.dim {
-    opacity: 0.35;
+    opacity: 0.4;
+    box-shadow: none;
   }
   .k:disabled {
     opacity: 0.5;
@@ -87,8 +109,8 @@
   .notes {
     grid-column: 1 / -1;
     min-height: var(--tap);
-    border-radius: 10px;
-    border: 1px solid var(--border);
+    border-radius: 14px;
+    border: 2px solid var(--border);
     background: var(--surface);
     font-weight: 600;
   }

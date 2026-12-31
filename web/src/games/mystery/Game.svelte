@@ -4,6 +4,7 @@
   import type { AlibiPuzzle, AlibiState } from '../../../../games/mystery/types';
   import type { GameProps } from '../../../../games/core/types';
   import Sheet from '../../components/Sheet.svelte';
+  import Icon from '../../components/Icon.svelte';
   import { toast } from '../../lib/toast.svelte';
   import { ui } from '../../lib/ui.svelte';
 
@@ -169,7 +170,7 @@
       <div class="sticky" bind:clientHeight={stickyH} data-testid="clues-sticky">
         <section class="clues" aria-label="Clues">
           <div class="clues-head">
-            <span class="ttl">🔎 Clues</span>
+            <span class="ttl">Clues</span>
             <span class="count">{usedCount}/{puzzle.clues.length} used</span>
             <button type="button" class="mode" aria-pressed={!listMode} onclick={() => (cluesMode = listMode ? 'one' : 'list')} data-testid="clues-toggle">
               {listMode ? 'One at a time' : 'Show all'}
@@ -190,7 +191,7 @@
             </ol>
           {:else}
             <div class="one-row">
-              <button type="button" class="nav" aria-label="Previous clue" disabled={cur === 0} onclick={() => step(-1)} data-testid="clues-prev">‹</button>
+              <button type="button" class="nav" aria-label="Previous clue" disabled={cur === 0} onclick={() => step(-1)} data-testid="clues-prev"><Icon name="left" size="24px" /></button>
               {#if cur === 0}
                 <p class="clue given-row one" data-testid="one-given"><span class="num" aria-hidden="true">📌</span><span class="txt">{puzzle.crime}</span></p>
               {:else}
@@ -201,7 +202,7 @@
                   <span class="txt">{puzzle.clues[i]!.text}</span>
                 </button>
               {/if}
-              <button type="button" class="nav" aria-label="Next clue" disabled={cur === puzzle.clues.length} onclick={() => step(1)} data-testid="clues-next">›</button>
+              <button type="button" class="nav" aria-label="Next clue" disabled={cur === puzzle.clues.length} onclick={() => step(1)} data-testid="clues-next"><Icon name="right" size="24px" /></button>
             </div>
           {/if}
         </section>
@@ -258,9 +259,9 @@
 
   {#if !over}
     <div class="bar" data-testid="alibi-bar">
-      <button type="button" class="btn" onclick={doUndo} disabled={locked || gs.undo.length === 0} data-testid="undo">↶ Undo</button>
-      <button type="button" class="btn" onclick={doHint} disabled={locked} data-testid="hint">💡 Hint{gs.hints > 0 ? ` · ${gs.hints}` : ''}</button>
-      <button type="button" class="btn primary accuse" onclick={openAccuse} disabled={locked} data-testid="accuse-open">🕵️ Accuse</button>
+      <button type="button" class="btn" onclick={doUndo} disabled={locked || gs.undo.length === 0} data-testid="undo"><Icon name="undo" size="20px" /> Undo</button>
+      <button type="button" class="btn" onclick={doHint} disabled={locked} data-testid="hint"><Icon name="bulb" size="20px" /> Hint{gs.hints > 0 ? ` · ${gs.hints}` : ''}</button>
+      <button type="button" class="btn primary accuse" onclick={openAccuse} disabled={locked} data-testid="accuse-open"><Icon name="search" size="20px" weight={2.6} /> Accuse</button>
     </div>
   {/if}
 </div>
@@ -327,10 +328,9 @@
   /* ---- case card ---- */
   .case {
     background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border: 0;
+    border-radius: 22px;
     padding: 10px 12px 12px;
-    box-shadow: 0 1px 0 rgb(0 0 0 / 0.04);
   }
   .case-head {
     display: flex;
@@ -354,13 +354,13 @@
   }
   h2 {
     margin: 0;
-    font-size: 1.1rem;
-    line-height: 1.2;
+    font-size: 1.3rem;
+    line-height: 1.15;
   }
   .scene {
     margin: 2px 0 0;
     color: var(--muted);
-    font-size: 0.85rem;
+    font-size: 0.92rem;
     line-height: 1.3;
   }
   .strikes {
@@ -387,10 +387,9 @@
   .crime {
     margin: 10px 0 8px;
     padding: 8px 10px;
-    border-left: 4px solid var(--accent);
-    background: var(--surface-2);
-    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-    font-weight: 600;
+    background: var(--tint, var(--surface-2));
+    border-radius: 14px;
+    font-weight: 700;
     line-height: 1.35;
   }
   .suspects {
@@ -402,11 +401,11 @@
     gap: 6px;
   }
   .suspects li {
-    font-size: 0.8rem;
-    padding: 3px 9px;
-    border: 1px solid var(--border);
+    font-size: 0.86rem;
+    padding: 4px 11px;
+    border: 1.5px solid var(--border);
     border-radius: 999px;
-    background: var(--bg);
+    background: var(--surface);
     white-space: nowrap;
   }
   .suspects i {
@@ -460,24 +459,27 @@
   }
   .clues {
     background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border: 0;
+    border-radius: 22px;
     overflow: hidden;
-    box-shadow: 0 6px 10px -8px rgb(0 0 0 / 0.35);
+    box-shadow: 0 6px 12px -8px rgb(94 56 38 / 0.4);
   }
   .clues-head {
     min-height: var(--tap);
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 0 6px 0 12px;
-    font-weight: 700;
+    padding: 0 6px 0 14px;
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 1.12rem;
   }
   .clues-head .count {
     flex: 1;
+    font-family: var(--font);
     color: var(--muted);
-    font-weight: 500;
-    font-size: 0.85rem;
+    font-weight: 600;
+    font-size: 0.88rem;
   }
   .mode {
     min-height: var(--tap);
@@ -485,8 +487,9 @@
     background: transparent;
     border: 0;
     color: var(--accent);
-    font-weight: 600;
-    font-size: 0.85rem;
+    font-family: var(--font);
+    font-weight: 700;
+    font-size: 0.92rem;
   }
   .clue-list {
     list-style: none;
@@ -585,7 +588,7 @@
   .tip {
     margin: 0;
     padding: 6px 12px 8px;
-    font-size: 0.78rem;
+    font-size: 0.86rem;
     color: var(--muted);
   }
   .tip.top {
@@ -608,18 +611,18 @@
   }
   .bblock {
     background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border: 0;
+    border-radius: 22px;
     padding: 8px 6px 10px;
   }
   .bblock h3 {
-    margin: 0 0 6px 4px;
-    font-size: 0.95rem;
+    margin: 0 0 6px 6px;
+    font-size: 1.12rem;
   }
   .grid {
     display: grid;
-    grid-template-columns: clamp(76px, 22vw, 96px) repeat(var(--cols), minmax(0, 1fr));
-    gap: 4px;
+    grid-template-columns: clamp(74px, 21vw, 96px) repeat(var(--cols), minmax(0, 1fr));
+    gap: 4px 3px;
     align-items: stretch;
   }
   .colh {
@@ -639,9 +642,10 @@
   }
   .colh .l {
     max-width: 100%;
-    font-size: clamp(0.56rem, 2.6vw, 0.72rem);
-    letter-spacing: -0.02em;
-    color: var(--muted);
+    font-size: clamp(0.6rem, 2.7vw, 0.78rem);
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    color: var(--text);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -660,8 +664,8 @@
     min-width: 0;
     padding: 0 3px;
     border-radius: var(--radius-sm);
-    font-weight: 600;
-    font-size: 0.83rem;
+    font-weight: 700;
+    font-size: 0.88rem;
   }
   .rowh .e {
     font-size: 1.15rem;
@@ -688,8 +692,8 @@
     padding: 0;
     display: grid;
     place-items: center;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    border: 1.5px solid var(--border);
+    border-radius: 13px;
     background: var(--bg);
     color: var(--muted);
     touch-action: manipulation;
@@ -727,7 +731,7 @@
   .cell.bad {
     background: var(--danger);
     border-color: var(--danger);
-    color: #fff;
+    color: var(--danger-ink);
   }
   .cell.flash {
     animation: ring 1.2s ease-out 2;
@@ -745,8 +749,8 @@
     gap: 8px;
     padding: 8px 12px calc(8px + var(--sab));
     background: var(--surface);
-    border-top: 1px solid var(--border);
-    box-shadow: 0 -4px 12px rgb(0 0 0 / 0.06);
+    border-radius: 24px 24px 0 0;
+    box-shadow: 0 -4px 14px rgb(94 56 38 / 0.1);
   }
   .bar .btn {
     padding: 0 8px;

@@ -63,13 +63,13 @@
     display: block;
   }
   .rank {
-    font-family: 'Helvetica Neue', Helvetica, Arial, 'Segoe UI', system-ui, sans-serif;
-    font-weight: 700;
+    font-family: var(--font-display);
+    font-weight: 600;
     fill: currentColor;
   }
   .court {
-    font-family: Georgia, 'Times New Roman', 'Noto Serif', serif;
-    font-weight: 700;
+    font-family: var(--font-display);
+    font-weight: 600;
     fill: currentColor;
   }
 </style>

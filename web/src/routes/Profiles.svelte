@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import AppHeader from '../components/AppHeader.svelte';
+  import Cat from '../components/Cat.svelte';
+  import Icon from '../components/Icon.svelte';
   import { api, ApiError } from '../lib/api';
   import Sheet from '../components/Sheet.svelte';
   import { cacheProfiles, chooseProfile, forgetProfile, profile } from '../lib/profile.svelte';
@@ -32,6 +34,10 @@
       loading = false;
     }
   });
+
+  /** The same name always gets the same pastel. */
+  const HUES = ['guess', 'crossword', 'wordsearch', 'sudoku', 'mystery', 'klondike', 'spider', 'alchemy'];
+  const hue = (n: string): number => Array.from(n).reduce((h, ch) => (h * 31 + ch.codePointAt(0)!) % 9973, 7) % HUES.length;
 
   function pick(p: Profile) {
     chooseProfile(p);
@@ -112,6 +118,10 @@
 {/if}
 
 <div class="page">
+  <div class="welcome">
+    <Cat size="132px" />
+    <p>{gate ? 'Welcome in. Pick your name and get cozy.' : 'Pick your name, or add someone new.'}</p>
+  </div>
   {#if loading && profile.list.length === 0}
     <p class="muted">Loading…</p>
   {/if}
@@ -119,11 +129,11 @@
     {#each profile.list as p (p.id)}
       <li>
         <button type="button" class="who" class:current={profile.current?.id === p.id} onclick={() => pick(p)} data-testid={`profile-${p.name}`}>
-          <span class="ini">{Array.from(p.name)[0]?.toUpperCase()}</span>
+          <span class="ini" style:background="var(--t-{HUES[hue(p.name)]})">{Array.from(p.name)[0]?.toUpperCase()}</span>
           <span class="nm">{p.name}</span>
-          {#if profile.current?.id === p.id}<span class="chk">✓</span>{/if}
+          {#if profile.current?.id === p.id}<span class="chk"><Icon name="check" size="24px" weight={3} /></span>{/if}
         </button>
-        <button type="button" class="more" aria-label={`Rename or remove ${p.name}`} onclick={() => manage(p)} data-testid={`manage-${p.name}`}>⋯</button>
+        <button type="button" class="more" aria-label={`Rename or remove ${p.name}`} onclick={() => manage(p)} data-testid={`manage-${p.name}`}><Icon name="more" size="24px" /></button>
       </li>
     {/each}
   </ul>
@@ -167,6 +177,23 @@
 </Sheet>
 
 <style>
+  .welcome {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin: 4px 0 18px;
+    text-align: center;
+  }
+  .welcome p {
+    margin: 0;
+    padding-top: 12px;
+    width: 100%;
+    border-top: 5px solid var(--wood);
+    border-radius: 3px 3px 0 0;
+    font-family: var(--font-display);
+    font-size: 1.15rem;
+    font-weight: 500;
+  }
   .list {
     list-style: none;
     margin: 8px 0 20px;
@@ -185,14 +212,13 @@
     border-radius: var(--radius);
     border: 2px solid var(--border);
     background: var(--surface);
-    font-size: 1.4rem;
     color: var(--muted);
   }
   .who {
     flex: 1;
     min-width: 0;
     width: 100%;
-    min-height: 56px;
+    min-height: 64px;
     display: flex;
     align-items: center;
     gap: 14px;
@@ -202,20 +228,25 @@
     background: var(--surface);
     text-align: left;
     font-size: 1.1rem;
-    font-weight: 600;
+    font-weight: 700;
+  }
+  .who:active,
+  .more:active {
+    background: var(--surface-2);
   }
   .who.current {
     border-color: var(--accent);
   }
   .ini {
-    width: 40px;
-    height: 40px;
+    width: 46px;
+    height: 46px;
     border-radius: 50%;
-    background: var(--accent);
-    color: var(--accent-ink);
+    color: var(--text);
+    font-family: var(--font-display);
+    font-size: 1.35rem;
     display: grid;
     place-items: center;
-    font-weight: 800;
+    font-weight: 600;
   }
   .nm {
     flex: 1;
@@ -238,7 +269,7 @@
     min-height: var(--tap);
     padding: 0 12px;
     border-radius: var(--radius);
-    border: 1px solid var(--border);
+    border: 2px solid var(--border);
     background: var(--surface);
   }
   .rename label {

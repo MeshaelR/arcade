@@ -781,22 +781,26 @@
 <style>
   /* ---- the felt ---- */
   .table {
-    --felt-a: #2b8c82;
-    --felt-b: #1c6b64;
-    --felt-c: #0f4743;
-    --rim: rgb(255 255 255 / 0.3);
+    --felt-a: #6b9f7c;
+    --felt-b: #55886a;
+    --felt-c: #426f56;
+    --rim: rgb(255 252 240 / 0.5);
     --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-    --paper: #fcfbf6;
-    --arc-suit-0: #1a1e22;
-    --arc-suit-1: #c4262c;
-    --arc-suit-2: #1a1e22;
-    --arc-suit-3: #c4262c;
+    --paper: #fffcf5;
+    --arc-suit-0: #3a2a2c;
+    --arc-suit-1: #cc3340;
+    --arc-suit-2: #3a2a2c;
+    --arc-suit-3: #cc3340;
     /* fills its positioned parent; the game measures it with bind:width / bind:height */
     position: absolute;
     inset: 0;
     overflow: hidden;
     isolation: isolate;
-    background: radial-gradient(ellipse 85% 75% at 50% 32%, var(--felt-a) 0%, var(--felt-b) 52%, var(--felt-c) 100%);
+    /* a soft check over the cloth, like a picnic blanket: paint only, nothing moves */
+    background:
+      repeating-linear-gradient(0deg, rgb(255 255 255 / 0.035) 0 26px, transparent 26px 52px),
+      repeating-linear-gradient(90deg, rgb(255 255 255 / 0.035) 0 26px, transparent 26px 52px),
+      radial-gradient(ellipse 95% 80% at 50% 30%, var(--felt-a) 0%, var(--felt-b) 58%, var(--felt-c) 100%);
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
@@ -804,23 +808,23 @@
     -webkit-tap-highlight-color: transparent;
     cursor: default;
     /* the vignette is the table's own inset shadow: it paints under the cards, never over them */
-    box-shadow: inset 0 0 90px rgb(0 0 0 / 0.28);
+    box-shadow: inset 0 0 70px rgb(30 45 30 / 0.2);
   }
   .table[data-deck='four'] {
     --arc-suit-2: #187a40;
     --arc-suit-3: #1d5ec2;
   }
   :global(:root[data-theme='dark']) .table {
-    --felt-a: #1d5d57;
-    --felt-b: #134642;
-    --felt-c: #0a2a28;
+    --felt-a: #3d6453;
+    --felt-b: #2f5044;
+    --felt-c: #223b34;
     --paper: #f0eee6;
   }
   @media (prefers-color-scheme: dark) {
     :global(:root:not([data-theme='light'])) .table {
-      --felt-a: #1d5d57;
-      --felt-b: #134642;
-      --felt-c: #0a2a28;
+      --felt-a: #3d6453;
+      --felt-b: #2f5044;
+      --felt-c: #223b34;
       --paper: #f0eee6;
     }
   }
@@ -864,10 +868,10 @@
     height: var(--ch);
     border: var(--edge) solid var(--rim);
     border-radius: var(--r);
-    background: rgb(255 255 255 / 0.04);
+    background: rgb(30 50 35 / 0.14);
     display: grid;
     place-items: center;
-    color: rgb(255 255 255 / 0.4);
+    color: rgb(255 252 240 / 0.62);
     z-index: 0;
   }
   .slot.stock {
@@ -882,8 +886,8 @@
     opacity: 0.45;
   }
   .slot .text {
-    font-family: Georgia, 'Times New Roman', serif;
-    font-weight: 700;
+    font-family: var(--font-display);
+    font-weight: 600;
     font-size: calc(var(--cw) * 0.5);
     line-height: 1;
   }
@@ -915,7 +919,7 @@
     min-width: 1.7em;
     padding: 0 0.45em;
     border-radius: 999px;
-    background: rgb(0 0 0 / 0.58);
+    background: rgb(48 28 34 / 0.78);
     color: #fff;
     font-size: calc(var(--cw) * 0.26);
     font-weight: 700;
@@ -1008,8 +1012,8 @@
     overflow: hidden;
     /* a thin edge and a soft shadow; box-shadow, never filter */
     box-shadow:
-      0 0 0 0.6px rgb(0 0 0 / 0.38),
-      0 1px 2px rgb(0 0 0 / 0.32);
+      0 0 0 0.6px rgb(70 40 30 / 0.42),
+      0 1px 2px rgb(40 30 20 / 0.3);
   }
   .card.flipping .face {
     backface-visibility: hidden;
@@ -1036,7 +1040,7 @@
     content: '';
     position: absolute;
     inset: 0;
-    background: rgb(8 24 36 / 0.24);
+    background: rgb(60 36 40 / 0.26);
     pointer-events: none;
   }
   .front {
@@ -1046,7 +1050,7 @@
     transform: rotateY(180deg);
   }
   .back {
-    background: #1d5f8f;
+    background: #b85c74;
     border: calc(var(--cw) * 0.045) solid var(--paper);
   }
   .weave {
@@ -1055,9 +1059,8 @@
     border-radius: calc(var(--r) * 0.6);
     border: 1px solid rgb(255 255 255 / 0.55);
     background:
-      repeating-linear-gradient(45deg, rgb(255 255 255 / 0.17) 0 1px, transparent 1px calc(var(--cw) * 0.1)),
-      repeating-linear-gradient(-45deg, rgb(255 255 255 / 0.17) 0 1px, transparent 1px calc(var(--cw) * 0.1)),
-      radial-gradient(circle at 50% 50%, rgb(255 255 255 / 0.22) 0 14%, transparent 15%), #2a74ad;
+      radial-gradient(circle, rgb(255 255 255 / 0.42) 0 18%, transparent 21%) 0 0 / calc(var(--cw) * 0.2) calc(var(--cw) * 0.2),
+      #d9798f;
   }
   .hl {
     position: absolute;

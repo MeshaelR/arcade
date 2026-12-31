@@ -4,6 +4,7 @@
   import * as play from '../../../../games/crossword/play';
   import type { CheckScope, RevealScope } from '../../../../games/crossword/play';
   import Board from '../../components/Board.svelte';
+  import Icon from '../../components/Icon.svelte';
   import Keyboard from '../../components/Keyboard.svelte';
   import Sheet from '../../components/Sheet.svelte';
   import { toast } from '../../lib/toast.svelte';
@@ -146,7 +147,7 @@
 <svelte:window onkeydown={physical} />
 
 <div class="cw" data-testid="crossword">
-  <Board cols={5} gap={3} label="Crossword grid">
+  <Board cols={5} gap={4} label="Crossword grid">
     <div class="grid cw-grid" style="display: contents">
       {#each puzzle.solution.split('') as sol, i (i)}
         {#if sol === '#'}
@@ -181,22 +182,22 @@
   </Board>
 
   <div class="tools" role="toolbar" aria-label="Helpers">
-    <button type="button" class="tool" disabled={ctx.done} onclick={(e) => press(e, () => (menu = 'check'))} data-testid="open-check">Check</button>
-    <button type="button" class="tool" disabled={ctx.done} onclick={(e) => press(e, () => (menu = 'reveal'))} data-testid="open-reveal">Reveal</button>
-    <button type="button" class="tool" onclick={(e) => press(e, () => (menu = 'clues'))} data-testid="open-clues">All clues</button>
+    <button type="button" class="tool" disabled={ctx.done} onclick={(e) => press(e, () => (menu = 'check'))} data-testid="open-check"><Icon name="check" size="18px" weight={2.8} /> Check</button>
+    <button type="button" class="tool" disabled={ctx.done} onclick={(e) => press(e, () => (menu = 'reveal'))} data-testid="open-reveal"><Icon name="eye" size="20px" /> Reveal</button>
+    <button type="button" class="tool" onclick={(e) => press(e, () => (menu = 'clues'))} data-testid="open-clues"><Icon name="list" size="19px" /> All clues</button>
   </div>
 
   <div class="cluebar">
-    <button type="button" class="nav" aria-label="Previous clue" onclick={(e) => press(e, () => go(play.stepClue(puzzle, nav, -1)))} data-testid="clue-prev">‹</button>
+    <button type="button" class="nav" aria-label="Previous clue" onclick={(e) => press(e, () => go(play.stepClue(puzzle, nav, -1)))} data-testid="clue-prev"><Icon name="left" size="26px" /></button>
     <button type="button" class="clue" aria-label="Current clue; opens the clue list" onclick={(e) => press(e, () => (menu = 'clues'))} data-testid="clue-bar">
       {#if entry}
         {#key cur}
-          <span class="cn">{entry.num} {dirWord(entry.dir)}<small> · {entry.len}</small></span>
+          <span class="cn">{entry.num} {dirWord(entry.dir)}<small>{' '}· {entry.len} letters</small></span>
           <span class="ct" data-testid="clue-text">{entry.clue}</span>
         {/key}
       {/if}
     </button>
-    <button type="button" class="nav" aria-label="Next clue" onclick={(e) => press(e, () => go(play.stepClue(puzzle, nav, 1)))} data-testid="clue-next">›</button>
+    <button type="button" class="nav" aria-label="Next clue" onclick={(e) => press(e, () => go(play.stepClue(puzzle, nav, 1)))} data-testid="clue-next"><Icon name="right" size="26px" /></button>
   </div>
 
   <Keyboard {onkey} enterLabel="Next" disabled={ctx.done} />
@@ -242,6 +243,7 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+    --edge-cell: color-mix(in srgb, var(--muted) 45%, var(--surface));
   }
   .cell {
     position: relative;
@@ -250,13 +252,13 @@
     min-width: 0;
     min-height: 0;
     padding: 0;
-    border: 1.5px solid color-mix(in srgb, var(--text) 38%, var(--bg));
-    border-radius: 4px;
+    border: 2px solid var(--edge-cell);
+    border-radius: 13px;
     background: var(--surface);
     color: var(--text);
-    font: inherit;
-    font-weight: 700;
-    font-size: clamp(1.2rem, 10.5cqmin, 2.8rem);
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: clamp(1.3rem, 11cqmin, 3rem);
     text-transform: uppercase;
     overflow: hidden;
     transition:
@@ -264,8 +266,7 @@
       border-color 0.12s ease-out;
   }
   .block {
-    background: var(--text);
-    background: light-dark(var(--text), var(--bg-outer));
+    background: color-mix(in srgb, #46302b 82%, var(--bg));
     border-color: transparent;
   }
   .cell.word {
@@ -317,10 +318,11 @@
   }
   .num {
     position: absolute;
-    top: 2px;
-    left: 4px;
-    font-size: clamp(0.65rem, 3.6cqmin, 0.85rem);
-    font-weight: 600;
+    top: 3px;
+    left: 6px;
+    font-family: var(--font);
+    font-size: clamp(0.7rem, 3.6cqmin, 0.88rem);
+    font-weight: 800;
     line-height: 1;
     opacity: 0.8;
     pointer-events: none;
@@ -354,14 +356,19 @@
   }
   .tool {
     flex: 1;
-    max-width: 130px;
+    max-width: 140px;
     min-height: var(--tap);
-    border: 1px solid var(--border);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 2px solid var(--border);
     border-radius: 999px;
     background: var(--surface);
     color: var(--text);
-    font-weight: 600;
-    font-size: 0.9rem;
+    font-weight: 700;
+    font-size: 0.92rem;
+    white-space: nowrap;
   }
   .tool:active:not(:disabled) {
     background: var(--surface-2);
@@ -377,8 +384,8 @@
     gap: 4px;
     margin: 0 6px;
     min-height: 64px;
-    background: var(--surface-2);
-    border-radius: var(--radius);
+    background: var(--surface);
+    border-radius: 20px;
   }
   .nav {
     flex: none;
@@ -386,8 +393,8 @@
     border: 0;
     background: transparent;
     color: var(--text);
-    font-size: 2rem;
-    line-height: 1;
+    display: grid;
+    place-items: center;
     border-radius: var(--radius);
   }
   .nav:active:not(:disabled) {
@@ -410,10 +417,8 @@
     text-align: center;
   }
   .cn {
-    font-size: 0.75rem;
+    font-size: 0.85rem;
     font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     color: var(--muted);
     animation: slide 0.16s ease-out;
   }
@@ -421,8 +426,8 @@
     font-weight: 600;
   }
   .ct {
-    font-size: 1.05rem;
-    font-weight: 600;
+    font-size: 1.12rem;
+    font-weight: 700;
     line-height: 1.2;
     animation: slide 0.16s ease-out;
   }
@@ -437,10 +442,7 @@
   }
   h3 {
     margin: 14px 0 6px;
-    font-size: 0.8rem;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--muted);
+    font-size: 1.1rem;
   }
   ul {
     list-style: none;

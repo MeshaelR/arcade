@@ -84,8 +84,8 @@
   button {
     min-height: var(--tap);
     padding: 0 14px;
-    border-radius: 10px;
-    border: 1px solid currentColor;
+    border-radius: 14px;
+    border: 2px solid currentColor;
     background: transparent;
     color: inherit;
     font-weight: 700;

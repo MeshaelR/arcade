@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import Icon from '../../components/Icon.svelte';
   import type { GameProps } from '../../../../games/core/types';
   import { lineBetween, snapPath } from '../../../../games/wordsearch/geometry';
   import { cellsOf, wordAt } from '../../../../games/wordsearch/index';
@@ -280,7 +281,7 @@
     <span class="count" data-testid="ws-count"><b>{ws.found.length}</b> / {total} found</span>
     <span class="keys" aria-hidden="true">Arrows move · Enter marks first and last letter · H hint</span>
     <button type="button" class="btn hintbtn" onclick={hint} disabled={ctx.done || ws.found.length >= total} data-testid="ws-hint">
-      💡 Hint{#if ws.hints > 0}<span class="hn" data-testid="ws-hint-count">{ws.hints}</span>{/if}
+      <Icon name="bulb" size="21px" /> Hint{#if ws.hints > 0}<span class="hn" data-testid="ws-hint-count">{ws.hints}</span>{/if}
     </button>
   </div>
   <p class="sr-only" aria-live="polite">{live}</p>
@@ -306,8 +307,8 @@
   }
   .theme {
     margin: 0;
-    font-size: 1.2rem;
-    letter-spacing: 0.01em;
+    font-size: 1.35rem;
+    line-height: 1.2;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -323,8 +324,9 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    font-weight: 800;
-    font-size: 1.15rem;
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 1.25rem;
     letter-spacing: 0.14em;
     text-indent: 0.14em;
     white-space: nowrap;
@@ -361,11 +363,10 @@
     --side: max(180px, min(100cqw, calc(100cqh - 95px - var(--rows) * 26px - var(--sab))));
     width: var(--side);
     height: var(--side);
-    padding: 6px;
+    padding: 4px;
     background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 16px;
-    box-shadow: 0 2px 10px rgb(0 0 0 / 0.07);
+    border: 2px solid var(--border);
+    border-radius: 24px;
   }
   .grid {
     display: block;
@@ -381,9 +382,9 @@
     outline-offset: 3px;
   }
   .ch {
-    font-family: var(--font);
-    font-size: 0.58px;
-    font-weight: 650;
+    font-family: var(--font-display);
+    font-size: 0.64px;
+    font-weight: 500;
     fill: var(--text);
     pointer-events: none;
   }
@@ -451,8 +452,8 @@
     min-height: 24px;
     /* shrinks with the longest word so it fits its column: a column is (width - padding - gaps) / 3, less the dot */
     font-size: clamp(0.7rem, calc(((100cqw - 16px) / 3 - 22px) / (0.74 * var(--maxlen))), 0.88rem);
-    font-weight: 650;
-    letter-spacing: 0.02em;
+    font-weight: 700;
+    letter-spacing: 0.01em;
     color: var(--text);
     border-radius: 8px;
     padding: 0 2px;
@@ -469,12 +470,11 @@
     width: 9px;
     height: 9px;
     border-radius: 50%;
-    border: 2px solid var(--border);
+    border: 2px solid color-mix(in srgb, var(--muted) 60%, transparent);
     transition: background 0.25s, border-color 0.25s, transform 0.25s;
   }
   .word.found {
     color: var(--muted);
-    opacity: 0.85;
   }
   .word.found .txt {
     background-size: 100% 2px;
@@ -509,6 +509,7 @@
     }
   }
   .count {
+    font-weight: 700;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }

@@ -13,4 +13,9 @@ export const meta: GameMeta = {
   ],
   dailyVariant: 'normal',
   blurb: 'Find every hidden word in the grid.',
+  howTo: [
+    'Drag across the letters from one end of the word to the other.',
+    'Easy words run across and down. Normal adds diagonals, and Hard adds backwards.',
+    'Hint circles the first letter of a word you still need.',
+  ],
 };

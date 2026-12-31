@@ -1,11 +1,12 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import Icon from './Icon.svelte';
 
   let { title, back, right }: { title: string; back?: string; right?: Snippet } = $props();
 </script>
 
 <header class="hdr">
-  {#if back}<a class="back" href={back} aria-label="Back">←</a>{/if}
+  {#if back}<a class="back" href={back} aria-label="Back"><Icon name="back" size="24px" /></a>{/if}
   <h1>{title}</h1>
   <div class="right">{@render right?.()}</div>
 </header>
@@ -22,16 +23,16 @@
   h1 {
     flex: 1;
     margin: 0;
-    font-size: 1.5rem;
-    letter-spacing: -0.01em;
+    font-size: 1.75rem;
+    line-height: 1.1;
   }
   .back {
     width: var(--tap);
     height: var(--tap);
-    margin-left: -12px;
+    margin-left: -8px;
+    border-radius: 50%;
     display: grid;
     place-items: center;
-    font-size: 1.4rem;
     text-decoration: none;
   }
   .right {

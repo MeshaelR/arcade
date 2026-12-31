@@ -14,4 +14,10 @@ export const meta: GameMeta = {
   ],
   dailyVariant: 'medium',
   blurb: 'Fill the grid so every row, column and box holds 1 to 9.',
+  howTo: [
+    'Tap a square, then a number.',
+    'Notes writes small pencil marks instead.',
+    'Turn on Mistakes to see wrong numbers in red.',
+  ],
+  keys: 'Keys: the arrows move, 1 to 9 fill, Backspace erases, N switches notes.',
 };

@@ -4,6 +4,7 @@
   import { MAX_GUESSES, WORD_LEN, feedback, isOver, isSolved, keyMarks, setHard, submitGuess } from '../../../../games/guess/rules';
   import type { GuessPuzzle, GuessState, Mark } from '../../../../games/guess/rules';
   import Keyboard from '../../components/Keyboard.svelte';
+  import Icon from '../../components/Icon.svelte';
 
   let { puzzle, state: st, update, ctx }: GameProps<GuessPuzzle, GuessState> = $props();
 
@@ -148,7 +149,7 @@
       >
         <span class="track" aria-hidden="true"><span class="knob"></span></span>
         <span>Hard mode</span>
-        {#if st.guesses.length > 0}<span class="lock" aria-hidden="true">🔒</span>{/if}
+        {#if st.guesses.length > 0}<span class="lock"><Icon name="lock" size="16px" /></span>{/if}
       </button>
     {/if}
     <span class="count" data-testid="guess-count">{over ? `${solved ? st.guesses.length : 'X'} / ${MAX_GUESSES}` : `Guess ${st.guesses.length + 1} of ${MAX_GUESSES}`}</span>
@@ -258,7 +259,7 @@
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: #fff;
+    background: var(--surface);
     transition: transform 0.18s;
     box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
   }
@@ -307,17 +308,18 @@
     place-items: center;
     min-width: 0;
     min-height: 0;
-    border: 2px solid var(--border);
-    border-radius: 6px;
+    border: 2.5px solid var(--border);
+    border-radius: 14px;
     background: var(--surface);
     color: var(--text);
-    font-weight: 800;
-    font-size: calc(var(--bw) / 5 * 0.55);
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: calc(var(--bw) / 5 * 0.6);
     line-height: 1;
     text-transform: uppercase;
   }
   .cell.filled {
-    border-color: var(--muted);
+    border-color: var(--accent);
     animation: pop 0.1s ease-out;
   }
   .cell.ok {
@@ -378,8 +380,9 @@
     animation: none;
   }
   .note.end {
-    font-size: 1.15rem;
-    letter-spacing: 0.02em;
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 1.3rem;
     color: var(--ok-text);
   }
   .note.end.lost {
@@ -395,13 +398,13 @@
     0% {
       transform: rotateX(0);
       background: var(--surface);
-      border-color: var(--muted);
+      border-color: var(--accent);
       color: var(--text);
     }
     49% {
       transform: rotateX(90deg);
       background: var(--surface);
-      border-color: var(--muted);
+      border-color: var(--accent);
       color: var(--text);
     }
     50% {

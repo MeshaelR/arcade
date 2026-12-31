@@ -6,6 +6,7 @@
   import { K, allFaceUp, cardOf, isWon, mv, mvA, mvB, mvFlip, mvKind, mvN, options, play, suitOf, undoLast } from '../../../../games/klondike/rules';
   import type { KPuzzle, KState, Option, Source } from '../../../../games/klondike/rules';
   import Sheet from '../../components/Sheet.svelte';
+  import Icon from '../../components/Icon.svelte';
   import CardTable from '../../lib/cards/CardTable.svelte';
   import { shortWindow } from '../../lib/cards/geometry';
   import type { CardView, DropZone, SlotView } from '../../lib/cards/types';
@@ -503,11 +504,11 @@
       </span>
     </div>
     <div class="bar">
-      <button type="button" class="act" onclick={doUndo} disabled={locked || gs.undo.length === 0} data-testid="kl-undo" title="Undo (U)"><span class="ic" aria-hidden="true">↶</span><span class="lb">Undo</span></button>
-      <button type="button" class="act" class:busy={hintBusy} onclick={doHint} disabled={locked} aria-busy={hintBusy} data-testid="kl-hint" title="Hint (H)"><span class="ic" aria-hidden="true">💡</span><span class="lb">Hint</span></button>
-      <button type="button" class="act" onclick={() => (restartOpen = true)} disabled={locked || gs.undo.length === 0} data-testid="kl-restart" title="Restart this deal"><span class="ic" aria-hidden="true">⟲</span><span class="lb">Restart</span></button>
+      <button type="button" class="act" onclick={doUndo} disabled={locked || gs.undo.length === 0} data-testid="kl-undo" title="Undo (U)"><span class="ic" aria-hidden="true"><Icon name="undo" /></span><span class="lb">Undo</span></button>
+      <button type="button" class="act" class:busy={hintBusy} onclick={doHint} disabled={locked} aria-busy={hintBusy} data-testid="kl-hint" title="Hint (H)"><span class="ic" aria-hidden="true"><Icon name="bulb" /></span><span class="lb">Hint</span></button>
+      <button type="button" class="act" onclick={() => (restartOpen = true)} disabled={locked || gs.undo.length === 0} data-testid="kl-restart" title="Restart this deal"><span class="ic" aria-hidden="true"><Icon name="restart" /></span><span class="lb">Restart</span></button>
       {#if canFinish}
-        <button type="button" class="act fin" onclick={doFinish} data-testid="kl-finish" title="Auto-finish (F)"><span class="ic" aria-hidden="true">✓</span><span class="lb"><span class="long">Auto-finish</span><span class="short" aria-hidden="true">Finish</span></span></button>
+        <button type="button" class="act fin" onclick={doFinish} data-testid="kl-finish" title="Auto-finish (F)"><span class="ic" aria-hidden="true"><Icon name="check" weight={2.8} /></span><span class="lb"><span class="long">Auto-finish</span><span class="short" aria-hidden="true">Finish</span></span></button>
       {/if}
     </div>
   </div>
@@ -544,7 +545,8 @@
     justify-content: space-between;
     gap: 8px;
     padding: 4px calc(12px + var(--sar)) 2px calc(12px + var(--sal));
-    font-size: 0.78rem;
+    font-size: 0.86rem;
+    font-weight: 600;
     color: var(--muted);
     white-space: nowrap;
   }
@@ -561,19 +563,21 @@
     justify-content: center;
     gap: 6px;
     border-radius: var(--radius);
-    border: 1px solid var(--border);
+    border: 2px solid var(--border);
     background: var(--surface);
-    font-weight: 650;
+    box-shadow: 0 3px 0 var(--edge);
+    font-weight: 700;
     font-size: 0.95rem;
     padding: 0 6px;
     white-space: nowrap;
   }
   .act:active:not(:disabled) {
-    background: var(--surface-2);
-    transform: translateY(1px);
+    transform: translateY(2px);
+    box-shadow: 0 1px 0 var(--edge);
   }
   .act:disabled {
     opacity: 0.45;
+    box-shadow: none;
   }
   /* equal shares while the words fit; a word that needs more keeps its own width and padding (the others give way), so no label
      ever leaves its button, whatever font the phone brings. min-content is the label with its padding (nothing wraps). */
@@ -617,6 +621,7 @@
     }
   }
   .act.fin:not(:disabled) {
+    box-shadow: 0 3px 0 var(--accent-edge);
     background: var(--accent);
     border-color: var(--accent);
     color: var(--accent-ink);

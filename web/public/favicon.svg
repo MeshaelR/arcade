@@ -1,7 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-<rect width="512" height="512" rx="112" fill="#163c3a"/>
-<rect x="64" y="64" width="180.48" height="180.48" rx="39.7056" fill="#f2b134"/>
-<rect x="267.52" y="64" width="180.48" height="180.48" rx="39.7056" fill="#e9eef0"/><circle cx="357.76" cy="154.24" r="36.096" fill="#163c3a"/>
-<rect x="64" y="267.52" width="180.48" height="180.48" rx="39.7056" fill="#e5674d"/>
-<rect x="267.52" y="267.52" width="180.48" height="180.48" rx="39.7056" fill="#4fb48a"/>
+<rect width="512" height="512" rx="112" fill="#80497a"/>
+<g transform="translate(-94 25.583333333333343) scale(5.833333333333333)">
+<path d="M30 34 32 9c.3-3 3.3-3.7 5.3-1.7L52 22ZM90 34 88 9c-.3-3-3.3-3.7-5.3-1.7L68 22Z" fill="#eeb27f"/>
+<path d="m36 24 1-10 8 9ZM84 24l-1-10-8 9Z" fill="#f7a8a0"/>
+<path d="M60 74C38 74 26 63 26 46s13-29 34-29 34 12 34 29-12 28-34 28Z" fill="#f4bf8f"/>
+<path d="M60 17c3 0 6 .3 8.6.8L66 30c-.8 3-2.5 3-3 0l-1-5h-4l-1 5c-.5 3-2.2 3-3 0l-2.600-12.200c2.700-.5 5.500-.8 8.600-.8Z" fill="#d8935f"/>
+<path d="M26.500 42 38 44M27 52l10.500-1.500M93.500 42 82 44M93 52l-10.500-1.500" stroke="#d8935f" stroke-width="3" stroke-linecap="round"/>
+<ellipse cx="60" cy="59" rx="13" ry="9.500" fill="#fff4e6"/>
+<path d="M40 48q6-7.500 12 0M68 48q6-7.500 12 0" fill="none" stroke="#46302b" stroke-width="3.600" stroke-linecap="round"/>
+<path d="M54 60.500q3 4 6 0 3 4 6 0" fill="none" stroke="#46302b" stroke-width="2.600" stroke-linecap="round"/>
+<path d="M56.500 54h7L60 58Z" fill="#e07b78"/>
+<ellipse cx="37" cy="57" rx="5" ry="3.200" fill="#f08a86" opacity="0.65"/><ellipse cx="83" cy="57" rx="5" ry="3.200" fill="#f08a86" opacity="0.65"/>
+</g>
 </svg>
